@@ -4,7 +4,7 @@
 #  - private-key-block: header literals in provider code and tests; no key bodies.
 #  - slack-token: dashed placeholder words with no digits.
 #  - personal-email: one generic placeholder local part.
-#  - home-path: /home/about/ and /home/api/ are URL path examples.
+#  - home-path: two generic URL path examples in provider docs.
 #  - docs/credentials.md and provider-credentials.ts match by filename only.
 src/core/aws-sigv4.test.ts
 src/providers/consensus/definition.ts
