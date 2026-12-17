@@ -33,3 +33,4 @@ src/providers/provider-credentials.ts
 src/oauth/oauth-flow-service.test.ts
 src/providers/slack/executors.test.ts
 src/server/api/connection-routes.test.ts
+.exposure-allow  # earlier commit quoted two generic example paths in a comment
