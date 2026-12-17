@@ -1,0 +1,35 @@
+# check-exposure false positives, reviewed 2026-12-16 on the upstream v1.9.4 import.
+# Each path is upstream code or a test. Checked by shape, values not printed:
+#  - aws-sigv4.test.ts: only the documented AWS example key id.
+#  - private-key-block: header literals in provider code and tests; no key bodies.
+#  - slack-token: dashed placeholder words with no digits.
+#  - personal-email: one generic placeholder local part.
+#  - home-path: /home/about/ and /home/api/ are URL path examples.
+#  - docs/credentials.md and provider-credentials.ts match by filename only.
+src/core/aws-sigv4.test.ts
+src/providers/consensus/definition.ts
+src/providers/pubmed/definition.ts
+src/providers/google-auth.test.ts
+src/providers/googledrive/runtime-auth.test.ts
+src/providers/app_store_connect/definition.ts
+src/providers/app_store_connect/jwt.test.ts
+src/providers/app_store_connect/jwt.ts
+src/providers/app_store_server/definition.ts
+src/providers/app_store_server/jwt.ts
+src/providers/apple_ads/auth.ts
+src/providers/apple_ads/definition.ts
+src/providers/apple_maps/auth.ts
+src/providers/apple_maps/definition.ts
+src/providers/apple_notary/definition.ts
+src/providers/coinbase/definition.ts
+src/providers/github/app-installation.test.ts
+src/providers/github/app-installation.ts
+src/providers/github/definition.ts
+src/providers/oracle_cloud/definition.ts
+src/providers/provider-proxy-loader.test-helpers.ts
+src/providers/waffo/definition.ts
+docs/credentials.md
+src/providers/provider-credentials.ts
+src/oauth/oauth-flow-service.test.ts
+src/providers/slack/executors.test.ts
+src/server/api/connection-routes.test.ts
