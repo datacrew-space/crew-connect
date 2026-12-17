@@ -1,0 +1,73 @@
+name: Claude Code Review
+
+# Copy to .github/workflows/claude-code-review.yml in a repository that should use the review loop.
+# LIBRARY VARIANT (`instantiate_scaffold.py --library`): GitHub-hosted runners only, so there is no runner selector.
+# A library takes pull requests from forks, and fork code must never reach a self-hosted runner.
+# The Infisical coordinates are the adopter's, so they come from repository variables, not from this file.
+# Pin BOTH the `uses:` ref and `tooling-ref` to the same commit SHA of datacrew-space/ci-workflows,
+# and bump them together in a reviewed PR (Renovate or Dependabot can do it).
+
+on:
+  pull_request:
+    # Keep `edited`. A stacked PR that GitHub retargets to the base branch after its parent merges
+    # fires `edited`, not `synchronize`. The review is skipped while the PR targets another branch, and a
+    # skipped review counts as a pass, so without a run on the retarget the PR could merge unreviewed.
+    # Title and body edits are ignored by the `if:` and the concurrency group below.
+    types: [opened, synchronize, ready_for_review, reopened, edited]
+
+# A review of a superseded head is wasted tokens; review only the latest push. Except the
+# responder's own push: that run waits, so the run that pushed still reaches its `report` job.
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}${{ github.event.action == 'edited' && github.event.changes.base == null && '-edit' || '' }}
+  cancel-in-progress: ${{ github.event.sender.login != 'ci-review-responder[bot]' }}
+
+permissions:
+  contents: read
+  statuses: write
+  pull-requests: write
+  issues: write
+  checks: read
+  actions: read
+
+jobs:
+  # Says so on the pull request when the review is switched off (the variable is `false`), so a repo never goes
+  # unreviewed by accident. A warning annotation and a summary line: not a failing check, no checkout, no token,
+  # no secret. Not on `edited`.
+  review-off-notice:
+    if: ${{ vars.CI_CODE_REVIEWER_ENABLED == 'false' && github.event.action != 'edited' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Say that the code reviewer is off
+        run: |
+          echo "::warning title=CI code reviewer is off::This pull request was not reviewed by the CI code reviewer. The owner turns it on by deleting the repository variable CI_CODE_REVIEWER_ENABLED or setting it to anything but false."
+          echo "CI code reviewer is off: the repository variable CI_CODE_REVIEWER_ENABLED is false. Delete it to review pull requests." >> "$GITHUB_STEP_SUMMARY"
+
+  review:
+    # On by default once this file is merged: set the secrets and variables first (see set-up-ci-flows in
+    # datacrew-space/ci-workflows). The repository variable CI_CODE_REVIEWER_ENABLED=false turns the reviewer off.
+    if: ${{ vars.CI_CODE_REVIEWER_ENABLED != 'false' && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    uses: datacrew-space/ci-workflows/.github/workflows/claude-code-review.yml@bf6614864af505d3f3a7f8a61814cca637b3fbb8
+    with:
+      tooling-ref: bf6614864af505d3f3a7f8a61814cca637b3fbb8
+      infisical-domain: ${{ vars.INFISICAL_DOMAIN }}
+      infisical-project-slug: ${{ vars.INFISICAL_PROJECT_SLUG }}
+      runs-on: '"ubuntu-latest"'
+      # responder-bot-login: my-responder   # only if your responder App is not ci-review-responder
+      # responder-bot-id: "123456"          # that App's bot user id; also change the cancel-in-progress
+      #                                     # line above from ci-review-responder[bot] to it
+      # base-branch: main                     # a LITERAL name; PRs on other bases (stacks) are skipped.
+      #                                       # Never pass ${{ github.event.pull_request.base.ref }}.
+      # protected-paths-extra: |              # globs, one per line, always protected
+      #   *auth*.py
+      #   */generated/*
+      # reviewer-agent: .agents/agents/code-reviewer.md   # read from the BASE branch, not the PR; if it is
+      # responder-agent: .agents/agents/review-responder.md # not there yet, the generic template is used (warning)
+      # push-runs-on: '"ubuntu-latest"'       # JSON; unset disables the responder's push
+      # Bots that open or ready PRs here, so their PRs are reviewed: the dispatcher's App and the ready-when-green
+      # App (dispatch-ready-issues.yml, ready-when-green.yml). Logins only, never `*`.
+      allowed-bots: ci-implementer,ci-review-orchestrator
+    secrets:
+      INFISICAL_CLIENT_ID: ${{ secrets.INFISICAL_CLIENT_ID }}
+      INFISICAL_CLIENT_SECRET: ${{ secrets.INFISICAL_CLIENT_SECRET }}

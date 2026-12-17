@@ -1,0 +1,51 @@
+name: Ready when green
+
+# Marks a draft pull request ready for review once `ci-ok` is green on its head, when it carries the
+# `ready-for-review` label (the dispatcher adds it). Marking it ready starts the review loop.
+# OFF until the owner sets the repository variable READY_WHEN_GREEN_ENABLED to `true`.
+# `scripts/ci_apps_status.py OWNER/REPO` of app-baseline says whether it is on.
+# Pin BOTH the `uses:` ref and `tooling-ref` to the same commit SHA as every other caller, and bump them together.
+#
+# LIBRARY VARIANT (`instantiate_scaffold.py --library`): for a repository that takes pull requests from forks or bans
+# `pull_request_target`. It has no `pull_request_target` trigger and uses GitHub-hosted runners only. `workflow_run`
+# runs THIS file from the default branch, so a pull request cannot edit it to run its own code with the token.
+# Never add a checkout of the pull request here, and never `pull_request_target`.
+# A label added after CI has finished waits for the next CI run, or start this workflow by hand (`workflow_dispatch`).
+#
+# Secrets come from Infisical, folder /github, with exactly the names READY_APP_ID and READY_APP_PRIVATE_KEY.
+# The repository secrets INFISICAL_CLIENT_ID and INFISICAL_CLIENT_SECRET are the identity that reads them.
+# The App's bot login (ci-review-orchestrator) must be in `allowed-bots` of claude-code-review.yml.
+
+on:
+  workflow_run:
+    workflows: [CI] # the `name:` of ci.yml, the workflow that produces `ci-ok`
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ready-when-green
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    # Opt-in. Same-repository runs only. The label name the shared workflow looks for is its `ready-label` input,
+    # which must match the dispatcher's `ready-for-review-label`.
+    if: >-
+      ${{ vars.READY_WHEN_GREEN_ENABLED == 'true' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) }}
+    uses: datacrew-space/ci-workflows/.github/workflows/ready-when-green.yml@bf6614864af505d3f3a7f8a61814cca637b3fbb8
+    permissions:
+      contents: read
+    with:
+      tooling-ref: bf6614864af505d3f3a7f8a61814cca637b3fbb8
+      runs-on: '"ubuntu-24.04"'
+      ci-check: ci-ok
+      secret-source: infisical
+      infisical-domain: ${{ vars.INFISICAL_DOMAIN }}
+      infisical-project-slug: ${{ vars.INFISICAL_PROJECT_SLUG }}
+    secrets:
+      INFISICAL_CLIENT_ID: ${{ secrets.INFISICAL_CLIENT_ID }}
+      INFISICAL_CLIENT_SECRET: ${{ secrets.INFISICAL_CLIENT_SECRET }}
