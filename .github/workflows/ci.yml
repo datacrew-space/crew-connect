@@ -1,0 +1,71 @@
+# Caller for the shared CI. Keep the jobs you use and delete the rest.
+# Pin every `uses:` and `tooling-ref` to the same reviewed commit SHA of datacrew-space/ci-workflows
+# (change both together when you bump). A bump is then one reviewed change per repository.
+# LIBRARY VARIANT (`instantiate_scaffold.py --library`): GitHub-hosted runners only, so there is no runner selector.
+name: CI
+
+on:
+  # No `branches` filter on pull_request: a stacked PR (whose base is another PR branch) must also get
+  # `ci-ok`, or a required check that never reports blocks it.
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+
+  # The Node app: lint, test, build, (there is no browser check yet). Chrome is on the
+  # GitHub-hosted image.
+  # It needs these scripts in package.json and a lockfile. Set `working-directory` below when package.json is not at
+  # the repository root.
+  node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # `lts/*` moves with each Node release. To pin, replace it with
+          # `node-version-file: .nvmrc` (or `package.json`, which reads `engines.node`) once the repo has one.
+          node-version: lts/*
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  # Add repository-specific jobs here and list them in `needs` below.
+
+  # The single required status check. It lives in the caller, not in the reusable workflow, so the
+  # check name stays `ci-ok`. `if: always()` runs it even when a needed job failed, where a skipped
+  # gate would count as a pass for branch protection. A job skipped on purpose does not fail it.
+  ci-ok:
+    name: ci-ok
+    needs:
+      - node
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # No hand-kept list: this reads every job in `needs`, so a job you add there is gated automatically.
+      # The gate fails when a needed job failed or was cancelled; a job skipped on purpose does not fail it.
+      - name: Fail when a needed job failed or was cancelled
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "::error::A needed job did not pass. Results: $NEEDS"
+          exit 1
