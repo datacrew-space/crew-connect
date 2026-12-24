@@ -42,11 +42,10 @@ is never stored; the database contains its hash and a request fingerprint. Claim
 state, timestamps, and expiry are also stored as unencrypted metadata. The encryption key is not
 stored by OpenConnector; if it is lost, encrypted records cannot be recovered.
 
-Without `OOMOL_CONNECT_ENCRYPTION_KEY`, the runtime stays usable for local development and prints a
-startup warning. In that mode, credentials, OAuth client configuration, pending OAuth state, and
-completed idempotent Action responses are stored as plaintext. Action responses may contain sensitive provider data, so
-treat `connect.sqlite`, PostgreSQL, or D1 as a sensitive data store even after a response is no
-longer eligible for replay.
+The server refuses to start without `OOMOL_CONNECT_ENCRYPTION_KEY`. Records written without a key by an
+earlier installation are plaintext. Action responses may contain sensitive provider data, so treat
+`connect.sqlite`, PostgreSQL, or D1 as a sensitive data store even after a response is no longer eligible
+for replay.
 
 Completed idempotent Action responses remain eligible for replay for 24 hours. Expired idempotency
 records are deleted opportunistically when a later idempotent Action request claims a key; the
@@ -346,19 +345,19 @@ provider definitions should include those parameters when refresh tokens are exp
 The server binds to `127.0.0.1` by default. Set `HOST=0.0.0.0` only when the runtime must be
 reachable from outside the local machine or container.
 
-Set an admin bearer token when the admin API or web console is reachable outside your own shell:
+The server refuses to start without an admin bearer token (and an encryption key):
 
 ```bash
 OOMOL_CONNECT_ADMIN_TOKEN="replace-with-an-admin-token" npm run dev
 ```
 
-Admin clients calling `/api`, `/docs`, or the web console should send:
+Admin clients calling `/api` or `/docs` should send:
 
 ```text
 Authorization: Bearer replace-with-an-admin-token
 ```
 
-Create runtime tokens for `/v1` and `/mcp` callers from the web console Access tab or
+Create runtime tokens for `/v1` and `/mcp` callers with
 `POST /api/runtime-tokens`. The token is shown once when created; only a hash is stored in the
 selected runtime database.
 Runtime clients should send `Authorization: Bearer oct_...`. Persistent tokens configure Action
@@ -373,9 +372,6 @@ requests select the provider's default connection and are denied unless its ID i
 Action `agent.md` guides are not.
 
 `OOMOL_CONNECT_RUNTIME_TOKEN` is still accepted for bootstrap scripts and backward compatibility.
-
-The bundled web console receives a same-site local cookie from the runtime so it can keep working
-when API-token authentication is enabled.
 
 ## Action Policy
 

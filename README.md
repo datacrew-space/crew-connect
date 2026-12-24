@@ -16,6 +16,21 @@ Per-user connections to third-party accounts, for agents and apps that act on a 
 The design is in the
 [connections service spec](https://github.com/jaewilson07/personal-home/pull/1133) (draft, not yet merged).
 
+## Running it
+
+The server refuses to start unless `OOMOL_CONNECT_ADMIN_TOKEN` and `OOMOL_CONNECT_ENCRYPTION_KEY` are
+non-empty. `/v1` and `/mcp` also need a runtime credential. Keep the values; a lost encryption key makes
+the stored data unreadable.
+
+```bash
+export OOMOL_CONNECT_ADMIN_TOKEN="$(openssl rand -hex 32)"
+export OOMOL_CONNECT_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+export OOMOL_CONNECT_RUNTIME_TOKEN="$(openssl rand -hex 32)"
+npm run dev
+```
+
+See [startup requirements and disabled features](docs/configuration.md#startup-requirements-and-disabled-features).
+
 ## Licence and attribution
 
 Code is Apache-2.0 (see `LICENSE.txt` and `NOTICE.md`, kept from upstream). Changed files are marked as changed.

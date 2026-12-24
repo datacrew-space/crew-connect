@@ -1,5 +1,7 @@
 # SaaS OAuth connections
 
+> Disabled in this fork: see [startup requirements and disabled features](configuration.md#startup-requirements-and-disabled-features).
+
 Connect can keep an OAuth account on SaaS and execute its actions and proxy requests there.
 Third-party access tokens, refresh tokens, OAuth client secrets and provider secrets stay on
 SaaS. Connect stores the encrypted project key, stable local connection identity, remote account

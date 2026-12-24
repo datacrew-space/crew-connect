@@ -1,15 +1,23 @@
 # Quickstart
 
-Install dependencies and start the local development servers:
+Install dependencies, set the two required secrets plus a runtime token, and start the server:
 
 ```bash
 npm install
+export OOMOL_CONNECT_ADMIN_TOKEN="$(openssl rand -hex 32)"
+export OOMOL_CONNECT_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+export OOMOL_CONNECT_RUNTIME_TOKEN="$(openssl rand -hex 32)"
 npm run dev
 ```
 
+The server refuses to start without the admin token and the encryption key. Keep the key: stored data
+cannot be read without it. The `/v1` examples below need `-H "authorization: Bearer $OOMOL_CONNECT_RUNTIME_TOKEN"`,
+and `/api` and `/docs` need the admin token. The later `npm run dev` examples assume these variables are
+still exported.
+
 `npm install` and `npm run dev` create local generated files when they are missing or stale.
 
-Open the API reference at `http://localhost:3000/docs`.
+The API reference is at `http://localhost:3000/docs` (admin token required).
 
 ## Run A No-Auth Action
 
@@ -116,16 +124,7 @@ After the browser callback completes, the OAuth credential is stored as the defa
 
 ## Web Console
 
-For local development, open the Web Console at `http://localhost:5173`. The Vite dev server proxies
-API requests to the runtime on `http://localhost:3000`.
-
-For a built console served by the Node runtime, build the `web` workspace and start only the API
-server:
-
-```bash
-npm run build:web
-npm run start
-```
+The web console is disabled in this fork. Use the admin API.
 
 ## Cloudflare Workers Preview
 
@@ -182,16 +181,14 @@ completed idempotent Action responses:
 OOMOL_CONNECT_ENCRYPTION_KEY="replace-with-a-long-random-secret" npm run dev
 ```
 
-Set an admin bearer token when the admin API or web console is reachable outside your own shell:
+Call the admin API and docs with the admin token:
 
 ```bash
-OOMOL_CONNECT_ADMIN_TOKEN="replace-with-an-admin-token" npm run dev
 curl -s http://localhost:3000/api/actions \
-  -H "authorization: Bearer replace-with-an-admin-token"
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN"
 ```
 
-Use the admin token for `/api`, `/docs`, and the web console. Create persistent runtime tokens for
-`/v1` and `/mcp` from the web console Access tab or `POST /api/runtime-tokens`; only token hashes are
+Create persistent runtime tokens for `/v1` and `/mcp` with `POST /api/runtime-tokens`; only token hashes are
 stored in the selected runtime database. Persistent tokens have no provider proxy access unless their independent
 `allowedProxies` grant includes the provider service or `*`. `OOMOL_CONNECT_RUNTIME_TOKEN` remains
 available for bootstrap scripts.

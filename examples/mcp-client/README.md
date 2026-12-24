@@ -3,10 +3,13 @@
 Start the local runtime:
 
 ```bash
+export OOMOL_CONNECT_ADMIN_TOKEN="$(openssl rand -hex 32)"
+export OOMOL_CONNECT_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+export OOMOL_CONNECT_RUNTIME_TOKEN="$(openssl rand -hex 32)"
 npm run dev
 ```
 
-If the runtime requires a bearer token, set `OOMOL_CONNECT_RUNTIME_TOKEN` when running this example.
+The runtime requires a bearer token. Set `OOMOL_CONNECT_RUNTIME_TOKEN` when running this example.
 
 List the MCP-style tools derived from the local action catalog:
 
