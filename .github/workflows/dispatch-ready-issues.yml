@@ -1,0 +1,72 @@
+name: Dispatch ready issues
+
+# Starts an implementer agent on every open issue labelled `ready-for-agent` whose blockers are closed. The agent
+# commits locally and a separate job opens a DRAFT pull request; ready-when-green.yml marks it ready once CI is green.
+# OFF until the owner sets the repository variable ISSUE_DISPATCH_ENABLED to `true`. It spends model money and
+# opens pull requests, so switching it on needs the owner's yes. `scripts/ci_apps_status.py OWNER/REPO` of
+# app-baseline says whether it is on.
+# Pin BOTH the `uses:` ref and `tooling-ref` to the same commit SHA as every other caller, and bump them together.
+#
+# Secrets come from Infisical. The names and folders are fixed by the shared workflow, so a different name fails
+# at run time with a missing-secret error:
+#   folder /claude  CLAUDE_CODE_OAUTH_TOKEN                                (read by the AGENT identity only)
+#   folder /github  IMPLEMENTER_APP_ID and IMPLEMENTER_APP_PRIVATE_KEY     (read by the publish identity)
+# The repository secrets are the two identities: INFISICAL_AGENT_CLIENT_ID / _SECRET (may read ONLY
+# CLAUDE_CODE_OAUTH_TOKEN, never the App key) and INFISICAL_CLIENT_ID / _SECRET (reads the App credentials).
+# The repository variables INFISICAL_DOMAIN and INFISICAL_PROJECT_SLUG are the same ones the review caller reads.
+# The App's bot login (ci-implementer) must be in `allowed-bots` of claude-code-review.yml, or its pull
+# requests are not reviewed.
+
+on:
+  issues:
+    types: [closed, reopened, labeled, unlabeled]
+  workflow_dispatch: # a manual sweep; point a scheduler here to cover a missed event
+
+permissions:
+  contents: read
+
+# One dispatch at a time. A waiting run is replaced by the newest one: every run re-reads all candidates.
+# The shared workflow serialises the claim under a different group name; do not reuse that name here.
+concurrency:
+  group: dispatch-ready-issues
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    # Opt-in. Only the events that can unblock work start a run. The label names must match the
+    # `ready-label` and `needs-human-label` inputs of the shared workflow (defaults shown).
+    if: >-
+      ${{ vars.ISSUE_DISPATCH_ENABLED == 'true' && (
+      github.event_name == 'workflow_dispatch' ||
+      github.event.action == 'closed' ||
+      github.event.action == 'reopened' ||
+      github.event.label.name == 'ready-for-agent' ||
+      github.event.label.name == 'needs-human') }}
+    uses: datacrew-space/ci-workflows/.github/workflows/dispatch-ready-issues.yml@17eac7e8d11c67015077bc0fb72b06518010612b
+    # The shared jobs need these scopes. Without all six GitHub refuses the run at startup, with no log.
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      checks: read
+      actions: read
+      statuses: read
+    with:
+      tooling-ref: 17eac7e8d11c67015077bc0fb72b06518010612b
+      # Not the runner selector: the job that holds the push token must run on a fresh GitHub-hosted machine
+      # (or an ephemeral one), and the selector may answer with a persistent self-hosted runner.
+      runs-on: '"ubuntu-24.04"'
+      secret-source: infisical
+      infisical-domain: ${{ vars.INFISICAL_DOMAIN }}
+      infisical-project-slug: ${{ vars.INFISICAL_PROJECT_SLUG }}
+      # Keep these equal to the repository's own commands, and narrow: each rule is one exact command.
+      setup-command: npm ci
+      extra-allowed-tools: "Bash(npm test),Bash(npm run lint),Bash(npm run build)"
+      # agent-prompt: .agents/agents/ticket-implementer.md
+      # owner-handle: your-github-login   # mentioned when an issue needs a human; default: the repository owner
+      # dispatch-limit: 2
+    secrets:
+      INFISICAL_AGENT_CLIENT_ID: ${{ secrets.INFISICAL_AGENT_CLIENT_ID }}
+      INFISICAL_AGENT_CLIENT_SECRET: ${{ secrets.INFISICAL_AGENT_CLIENT_SECRET }}
+      INFISICAL_CLIENT_ID: ${{ secrets.INFISICAL_CLIENT_ID }}
+      INFISICAL_CLIENT_SECRET: ${{ secrets.INFISICAL_CLIENT_SECRET }}

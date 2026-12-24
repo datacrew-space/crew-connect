@@ -1,0 +1,5 @@
+# State of this repository's CI callers against scaffold/library/ of app-baseline: the library profile (public
+# repository, runner picked by the selector in ci.yml, no pull_request_target). Each deviation is
+# {workflow, field, value, reason}. See docs/adopting-ci.md.
+profile: library
+deviations: []
