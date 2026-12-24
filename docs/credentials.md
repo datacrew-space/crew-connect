@@ -27,13 +27,18 @@ authorization request data. Encryption and an explicit public origin are require
 a project. See [SaaS OAuth](saas-oauth.md) for configuration, execution boundaries and outage handling,
 and [maintenance](saas-maintenance.md) for backup restoration versus independent clone reset.
 
+The commands on this page assume `OOMOL_CONNECT_ADMIN_TOKEN`, `OOMOL_CONNECT_ENCRYPTION_KEY` and
+`OOMOL_CONNECT_RUNTIME_TOKEN` are exported, as in the [quickstart](quickstart.md). The web console is disabled.
+
 ## Encryption
 
 Set `OOMOL_CONNECT_ENCRYPTION_KEY` to encrypt stored credentials, OAuth client configuration,
 pending OAuth state, and completed idempotent Action response payloads:
 
 ```bash
-OOMOL_CONNECT_ENCRYPTION_KEY="replace-with-a-long-random-secret" npm run dev
+OOMOL_CONNECT_ENCRYPTION_KEY="replace-with-a-long-random-secret" \
+OOMOL_CONNECT_ADMIN_TOKEN="replace-with-an-admin-token" \
+npm run dev
 ```
 
 The runtime uses AES-256-GCM for provider credential records, OAuth client configuration, pending
@@ -68,7 +73,8 @@ definitions should fail fast when they drift.
 Inspect a provider before writing setup scripts:
 
 ```bash
-curl -s http://localhost:3000/api/providers/github
+curl -s http://localhost:3000/api/providers/github \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN"
 ```
 
 ## Connection Identity
@@ -92,7 +98,8 @@ before this field existed omit it.
 Check current connections:
 
 ```bash
-curl -s http://localhost:3000/api/connections
+curl -s http://localhost:3000/api/connections \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN"
 ```
 
 ## API Key Connections
@@ -101,6 +108,7 @@ Create or replace the default API key connection:
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/connections/github \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"authType":"api_key","values":{"apiKey":"github_pat_..."}}'
 ```
@@ -109,6 +117,7 @@ Create or replace a named API key connection:
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/connections/github \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"authType":"api_key","connectionName":"work","values":{"apiKey":"github_pat_..."}}'
 ```
@@ -119,6 +128,7 @@ Execute an action with the default connection:
 
 ```bash
 curl -s -X POST http://localhost:3000/v1/actions/github.get_current_user \
+  -H "authorization: Bearer $OOMOL_CONNECT_RUNTIME_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"input":{}}'
 ```
@@ -129,6 +139,7 @@ Create or replace the default custom credential connection:
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/connections/example \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"authType":"custom_credential","values":{"host":"localhost","password":"..."}}'
 ```
@@ -141,7 +152,8 @@ OAuth2 providers require your own provider OAuth app. List OAuth-capable provide
 `expectedRedirectUri` for the service:
 
 ```bash
-curl -s http://localhost:3000/api/oauth/configs
+curl -s http://localhost:3000/api/oauth/configs \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN"
 ```
 
 Paste that exact callback URL into the provider OAuth app. With the default port, GitHub uses:
@@ -163,6 +175,7 @@ Store the local client configuration:
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/oauth/configs/github \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"clientId":"...","clientSecret":"..."}'
 ```
@@ -172,6 +185,7 @@ needs a smaller permission surface can save `requestedScopes` with the OAuth cli
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/oauth/configs/github \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"clientId":"...","clientSecret":"...","requestedScopes":["read:user"]}'
 ```
@@ -186,6 +200,7 @@ custom scheme, can save it as `redirectUri` with the client configuration:
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/oauth/configs/example \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"clientId":"...","clientSecret":"...","redirectUri":"myapp://oauth/callback"}'
 ```
@@ -248,6 +263,7 @@ The default connection is used when no alias is provided:
 
 ```bash
 curl -s -X POST http://localhost:3000/v1/actions/github.get_current_user \
+  -H "authorization: Bearer $OOMOL_CONNECT_RUNTIME_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"input":{}}'
 ```
@@ -256,6 +272,7 @@ If a named connection already exists, select it with `x-oo-connector-alias`:
 
 ```bash
 curl -s -X POST http://localhost:3000/v1/actions/github.get_current_user \
+  -H "authorization: Bearer $OOMOL_CONNECT_RUNTIME_TOKEN" \
   -H 'x-oo-connector-alias: work' \
   -H 'content-type: application/json' \
   -d '{"input":{}}'
@@ -265,6 +282,7 @@ The `alias` query parameter is also accepted:
 
 ```bash
 curl -s -X POST "http://localhost:3000/v1/actions/github.get_current_user?alias=work" \
+  -H "authorization: Bearer $OOMOL_CONNECT_RUNTIME_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"input":{}}'
 ```
@@ -281,18 +299,22 @@ unrestricted token and one work-only token:
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/connections/github \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"authType":"api_key","values":{"apiKey":"github_pat_default"}}'
 
 curl -s -X PUT http://localhost:3000/api/connections/github \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"authType":"api_key","connectionName":"work","values":{"apiKey":"github_pat_work"}}'
 
 curl -s -X POST http://localhost:3000/api/runtime-tokens \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"name":"shared-client","allowedActions":[],"blockedActions":[],"allowedProxies":[]}'
 
 curl -s -X POST http://localhost:3000/api/runtime-tokens \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"name":"work-client","allowedActions":[],"blockedActions":[],"allowedProxies":[],"allowedConnections":["<work-connection-id>"]}'
 ```
@@ -348,7 +370,9 @@ reachable from outside the local machine or container.
 The server refuses to start without an admin bearer token (and an encryption key):
 
 ```bash
-OOMOL_CONNECT_ADMIN_TOKEN="replace-with-an-admin-token" npm run dev
+OOMOL_CONNECT_ADMIN_TOKEN="replace-with-an-admin-token" \
+OOMOL_CONNECT_ENCRYPTION_KEY="replace-with-a-long-random-secret" \
+npm run dev
 ```
 
 Admin clients calling `/api` or `/docs` should send:

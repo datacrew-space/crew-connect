@@ -1,5 +1,7 @@
 # Deployment Options
 
+> This fork requires `OOMOL_CONNECT_ADMIN_TOKEN` and `OOMOL_CONNECT_ENCRYPTION_KEY`, a runtime token for `/v1` and `/mcp`, and does not serve the web console: see [startup requirements and disabled features](../configuration.md#startup-requirements-and-disabled-features). Use the admin API where this page says console.
+
 [English](README.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Русский](README.ru.md) | [Français](README.fr.md)
 
 [OOMOL Hosted](https://oomol.com/docs/connector-saas/) and

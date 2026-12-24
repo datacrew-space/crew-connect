@@ -114,6 +114,15 @@ export const mcpOAuthPaths = {
   protectedResourceMetadata: "/.well-known/oauth-protected-resource",
 } as const;
 
+/** The class of each of those paths. The key type makes a new path without a class a compile error. */
+export const mcpOAuthRouteClasses: Record<keyof typeof mcpOAuthPaths, RouteClass> = {
+  authorize: "public",
+  token: "public",
+  register: "public",
+  authorizationServerMetadata: "public",
+  protectedResourceMetadata: "public",
+};
+
 export interface RouteClassGateOptions {
   /** Serve `disabled` routes and the console fallback. Off in every deployment; upstream tests turn it on. */
   mountDisabledRoutes?: boolean;

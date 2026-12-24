@@ -1,5 +1,7 @@
 # SDK And CLI
 
+> This fork requires `OOMOL_CONNECT_ADMIN_TOKEN` and `OOMOL_CONNECT_ENCRYPTION_KEY`, a runtime token for `/v1` and `/mcp`, and does not serve the web console: see [startup requirements and disabled features](configuration.md#startup-requirements-and-disabled-features). Use the admin API where this page says console.
+
 OpenConnector can be used directly through MCP and HTTP, and it also has dedicated developer tools
 for application and agent workflows. The Connector SDK and `oo CLI` both work with the open-source
 runtime and with OOMOL-hosted connector services, using the same provider ids, Action ids, and

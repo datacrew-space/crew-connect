@@ -386,7 +386,8 @@ curl -s -X POST http://localhost:3000/api/files \
 ```
 
 The response includes a `downloadUrl` under `/api/files/:fileId`. Downloading it needs a runtime or admin
-credential. The Node runtime stores transit
+credential, so pass the `fileId` to actions with a transit-file input; a URL input that fetches `downloadUrl`
+without credentials is refused. The Node runtime stores transit
 files under `OOMOL_CONNECT_DATA_DIR/files` by default and can use a shared S3-compatible backend;
 see [configuration.md](configuration.md#s3-compatible-transit-files). Transit files are cleaned up
 by age.

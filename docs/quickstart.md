@@ -25,6 +25,7 @@ Hacker News does not need credentials, so it is the fastest way to verify the ru
 
 ```bash
 curl -s -X POST http://localhost:3000/v1/actions/hackernews.get_top_stories \
+  -H "authorization: Bearer $OOMOL_CONNECT_RUNTIME_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"input":{}}'
 ```
@@ -34,25 +35,29 @@ curl -s -X POST http://localhost:3000/v1/actions/hackernews.get_top_stories \
 List services that expose actions:
 
 ```bash
-curl -s http://localhost:3000/v1/actions
+curl -s http://localhost:3000/v1/actions \
+  -H "authorization: Bearer $OOMOL_CONNECT_RUNTIME_TOKEN"
 ```
 
 List action contracts for one service:
 
 ```bash
-curl -s "http://localhost:3000/v1/actions?service=hackernews"
+curl -s "http://localhost:3000/v1/actions?service=hackernews" \
+  -H "authorization: Bearer $OOMOL_CONNECT_RUNTIME_TOKEN"
 ```
 
 Get a local markdown guide for one action:
 
 ```bash
-curl -s http://localhost:3000/api/actions/hackernews.get_top_stories/agent.md
+curl -s http://localhost:3000/api/actions/hackernews.get_top_stories/agent.md \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN"
 ```
 
 Inspect local connections and the account identity exposed to users and agents:
 
 ```bash
-curl -s http://localhost:3000/api/connections
+curl -s http://localhost:3000/api/connections \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN"
 ```
 
 ## Configure An API Key Connection
@@ -60,13 +65,15 @@ curl -s http://localhost:3000/api/connections
 Inspect the provider to see supported auth types and credential fields:
 
 ```bash
-curl -s http://localhost:3000/api/providers/github
+curl -s http://localhost:3000/api/providers/github \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN"
 ```
 
 Store the default API key connection:
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/connections/github \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"authType":"api_key","values":{"apiKey":"github_pat_..."}}'
 ```
@@ -75,6 +82,7 @@ Store a named API key connection:
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/connections/github \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"authType":"api_key","connectionName":"work","values":{"apiKey":"github_pat_..."}}'
 ```
@@ -83,6 +91,7 @@ Execute an action with that default connection:
 
 ```bash
 curl -s -X POST http://localhost:3000/v1/actions/github.get_current_user \
+  -H "authorization: Bearer $OOMOL_CONNECT_RUNTIME_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"input":{}}'
 ```
@@ -92,7 +101,8 @@ curl -s -X POST http://localhost:3000/v1/actions/github.get_current_user \
 List OAuth configs and copy the `expectedRedirectUri` for your provider:
 
 ```bash
-curl -s http://localhost:3000/api/oauth/configs
+curl -s http://localhost:3000/api/oauth/configs \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN"
 ```
 
 Paste that exact callback URL into your provider OAuth app. With the default port, GitHub uses:
@@ -107,6 +117,7 @@ Store the provider OAuth client:
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/oauth/configs/github \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"clientId":"...","clientSecret":"..."}'
 ```
@@ -178,7 +189,9 @@ Set `OOMOL_CONNECT_ENCRYPTION_KEY` to encrypt stored credentials, OAuth client c
 completed idempotent Action responses:
 
 ```bash
-OOMOL_CONNECT_ENCRYPTION_KEY="replace-with-a-long-random-secret" npm run dev
+OOMOL_CONNECT_ENCRYPTION_KEY="replace-with-a-long-random-secret" \
+OOMOL_CONNECT_ADMIN_TOKEN="replace-with-an-admin-token" \
+npm run dev
 ```
 
 Call the admin API and docs with the admin token:

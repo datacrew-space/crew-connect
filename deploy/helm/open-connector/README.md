@@ -4,6 +4,9 @@ A production-grade Helm chart for [OpenConnector](https://github.com/oomol-lab/o
 
 The chart defaults mirror `docker compose up`. The required inputs are an admin token and an encryption key (`secret.adminToken` and `secret.encryptionKey`, or `secret.existingSecret`); the chart refuses to install without them. Flip a handful of switches in your prod values overlay to enable Ingress, autoscaling, network policy, and PostgreSQL-backed migrations.
 
+> The default `image.repository` is upstream's image, which has none of this fork's protections. Build this
+> fork with `docker/Dockerfile`, push it to your registry and set `image.repository` and `image.tag`.
+
 ## TL;DR
 
 ```bash

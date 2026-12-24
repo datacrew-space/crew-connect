@@ -11,6 +11,9 @@
 # Number of Deployment replicas (ignored when autoscaling is enabled).
 replicaCount: 1
 
+# The default image below is upstream's and has none of this fork's protections (it starts without secrets
+# and serves the console). Build this fork with docker/Dockerfile, push it to your registry and set
+# image.repository and image.tag.
 image:
   repository: ghcr.io/oomol-lab/open-connector
   # Tag is the upstream image tag. Common choices:

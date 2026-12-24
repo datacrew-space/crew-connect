@@ -112,6 +112,9 @@ With `OOMOL_CONNECT_DATABASE_URL` exported, run PostgreSQL migrations as a one-o
 docker compose run --rm connector migrate
 ```
 
+`migrate` itself needs no secrets, but Compose resolves the whole file first, so both
+`OOMOL_CONNECT_ADMIN_TOKEN` and `OOMOL_CONNECT_ENCRYPTION_KEY` must be exported here too.
+
 To build from source instead of pulling, add the build overlay:
 
 ```bash

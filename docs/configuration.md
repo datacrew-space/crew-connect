@@ -11,7 +11,8 @@ Managed provider actions can be configured through the [Connector Marketplace](m
   `POST /api/runtime-tokens`), a verified JWT, or MCP OAuth. `POST /v1/actions/:actionId` also accepts
   the admin token.
 - Downloading a transit file (`GET /api/files/:fileId`) needs a runtime or admin credential, so a
-  `downloadUrl` cannot be fetched anonymously.
+  `downloadUrl` cannot be fetched anonymously: not by a third party, and not by an action that takes a plain
+  URL. Actions with a transit-file input take the `fileId` and are not affected.
 - Marketplace, SaaS OAuth, triggers, provider event verification and the web console are disabled. Their
   routes answer 404, also to the admin, and no setting turns them back on. The rest of this document and
   the linked upstream documents may still describe them.
@@ -76,7 +77,7 @@ OOMOL_CONNECT_ALLOWED_PROXIES="github" \
 npm run dev
 ```
 
-Create persistent runtime tokens from the web console Access tab or `POST /api/runtime-tokens`.
+Create persistent runtime tokens with `POST /api/runtime-tokens`.
 Only token hashes are stored: the Node server stores persistent-token records in its selected SQLite
 or PostgreSQL database, while
 Cloudflare Workers store them in D1. Persistent tokens have independent Action rules, provider
@@ -149,8 +150,7 @@ Clients send the access token as `Authorization: Bearer <jwt>`.
 JWT authentication is additive: the bootstrap runtime token and persistent `oct_...` tokens remain
 valid when JWT verification is configured. For a JWT-only deployment, leave
 `OOMOL_CONNECT_RUNTIME_TOKEN` unset and revoke any persistent runtime tokens. JWTs do not grant
-access to the admin API, docs, or web console, so configure `OOMOL_CONNECT_ADMIN_TOKEN` separately
-before exposing those surfaces.
+access to the admin API or docs, which need `OOMOL_CONNECT_ADMIN_TOKEN`.
 
 OpenConnector acts only as a resource server. It does not implement OIDC discovery or login, accept
 ID tokens as API credentials, or map JWT claims to action and proxy policy. JWT verification is
@@ -307,7 +307,7 @@ before running Wrangler commands.
 - `DB`: D1 database for connections, OAuth config/state, runtime tokens, run logs, and idempotency
   claims and responses.
 - `TRANSIT_FILES`: R2 bucket or Workers KV namespace for temporary transit files.
-- `ASSETS`: Workers Static Assets binding for the web console.
+- `ASSETS`: Workers Static Assets binding that serves the catalog to the Worker.
 
 R2 is the default transit-file backend. To use Workers KV, bind the KV namespace as
 `TRANSIT_FILES` and set the Wrangler variable `TRANSIT_FILES_BACKEND` to `"kv"`. Configure exactly

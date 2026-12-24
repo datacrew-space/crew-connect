@@ -168,7 +168,7 @@ describe("ConnectServer", () => {
     }
 
     it("is disabled without a verification token", async () => {
-      const app = createTestServer([teamsBotProvider]).createApp();
+      const app = createTestServer([teamsBotProvider], { mountDisabledRoutes: true }).createApp();
       expect((await verify(app)).status).toBe(404);
     });
 
@@ -266,7 +266,7 @@ describe("ConnectServer", () => {
     }
 
     it("is disabled when no verification token is configured", async () => {
-      const app = createTestServer([slackProvider]).createApp();
+      const app = createTestServer([slackProvider], { mountDisabledRoutes: true }).createApp();
       const response = await app.request("/v1/providers/slackbot/events/verify", { method: "POST", body: "{}" });
       expect(response.status).toBe(404);
     });

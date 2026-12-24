@@ -1,6 +1,8 @@
 # Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 # Runs the prebuilt image published to GHCR. To build from source instead, add
 # the build overlay: docker compose -f docker-compose.yml -f docker-compose.build.yml up --build
+# These protections belong to this fork. The published ghcr.io/oomol-lab/open-connector image is upstream's and
+# has none of them: build this fork (docker-compose.build.yml) instead of pulling it.
 services:
   connector:
     image: ghcr.io/oomol-lab/open-connector:latest

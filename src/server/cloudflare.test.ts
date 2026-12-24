@@ -1,4 +1,3 @@
-// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type {
   AssetsBinding,
   D1DatabaseBinding,
@@ -12,6 +11,7 @@ import type { CloudflareEnv } from "./cloudflare/cloudflare-env.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getProviderNetworkPolicy } from "../core/provider-network-policy.ts";
 import { MarketplaceService } from "../marketplace/marketplace-service.ts";
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import worker from "./cloudflare.ts";
 import { createWorkerSecretCodec } from "./secrets/worker-secret-codec.ts";
 import { D1RuntimeDatabase } from "./storage/d1/runtime-store.ts";
