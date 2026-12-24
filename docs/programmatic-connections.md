@@ -28,6 +28,10 @@ with neither administrator nor runtime authentication configured accepts local m
 requests without a token. Once runtime authentication is configured, configure an administrator
 token before using these endpoints.
 
+Every management request names the [owner](runtime-api.md#connection-owners) it acts for in the
+`x-oo-connector-owner` header. The examples on this page use `local-admin`; add the header to each
+request.
+
 The open runtime has one administrator identity; its bearer token and authenticated console
 session act as that same identity. It does not require Hosted Team headers. Hosted deployments
 apply their own user and Team management permissions.
@@ -83,6 +87,7 @@ used after synchronization, rather than being passed to SaaS.
 
 ```sh
 curl -sS -X POST http://localhost:3000/v1/connections/github/connect \
+  -H 'x-oo-connector-owner: local-admin' \
   -H "Authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{}'
@@ -110,6 +115,7 @@ to the OAuth callback and is not the result-query identifier.
 
 ```sh
 curl -sS http://localhost:3000/v1/connection-requests/request-id \
+  -H 'x-oo-connector-owner: local-admin' \
   -H "Authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN"
 ```
 

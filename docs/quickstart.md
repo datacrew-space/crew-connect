@@ -1,17 +1,31 @@
 # Quickstart
 
-Install dependencies, set the two required secrets plus a runtime token, and start the server:
+Install dependencies, set the two required secrets, and start the server:
 
 ```bash
 npm install
 export OOMOL_CONNECT_ADMIN_TOKEN="$(openssl rand -hex 32)"
 export OOMOL_CONNECT_ENCRYPTION_KEY="$(openssl rand -hex 32)"
-export OOMOL_CONNECT_RUNTIME_TOKEN="$(openssl rand -hex 32)"
 npm run dev
 ```
 
 The server refuses to start without the admin token and the encryption key. Keep the key: stored data
-cannot be read without it. The `/v1` examples below need `-H "authorization: Bearer $OOMOL_CONNECT_RUNTIME_TOKEN"`,
+cannot be read without it.
+
+Connections belong to [owners](runtime-api.md#connection-owners). In a second shell with the same admin token,
+create a runtime token for one owner and export it:
+
+```bash
+curl -s -X POST http://localhost:3000/api/runtime-tokens \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
+  -H 'x-oo-connector-owner: local-admin' \
+  -H 'content-type: application/json' \
+  -d '{"name":"quickstart"}'
+
+export OOMOL_CONNECT_RUNTIME_TOKEN="<token from the response>"
+```
+
+The `/v1` examples below need `-H "authorization: Bearer $OOMOL_CONNECT_RUNTIME_TOKEN"`,
 and `/api` and `/docs` need the admin token. The later `npm run dev` examples assume these variables are
 still exported.
 
@@ -50,6 +64,7 @@ Get a local markdown guide for one action:
 
 ```bash
 curl -s http://localhost:3000/api/actions/hackernews.get_top_stories/agent.md \
+  -H 'x-oo-connector-owner: local-admin' \
   -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN"
 ```
 
@@ -57,6 +72,7 @@ Inspect local connections and the account identity exposed to users and agents:
 
 ```bash
 curl -s http://localhost:3000/api/connections \
+  -H 'x-oo-connector-owner: local-admin' \
   -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN"
 ```
 
@@ -73,6 +89,7 @@ Store the default API key connection:
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/connections/github \
+  -H 'x-oo-connector-owner: local-admin' \
   -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"authType":"api_key","values":{"apiKey":"github_pat_..."}}'
@@ -82,6 +99,7 @@ Store a named API key connection:
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/connections/github \
+  -H 'x-oo-connector-owner: local-admin' \
   -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"authType":"api_key","connectionName":"work","values":{"apiKey":"github_pat_..."}}'
@@ -126,6 +144,7 @@ Start authorization and open the returned `authorizationUrl`:
 
 ```bash
 curl -s -X POST http://localhost:3000/api/oauth/authorizations \
+  -H 'x-oo-connector-owner: local-admin' \
   -H 'content-type: application/json' \
   -d '{"service":"github"}'
 ```

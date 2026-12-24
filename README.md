@@ -25,9 +25,13 @@ the stored data unreadable.
 ```bash
 export OOMOL_CONNECT_ADMIN_TOKEN="$(openssl rand -hex 32)"
 export OOMOL_CONNECT_ENCRYPTION_KEY="$(openssl rand -hex 32)"
-export OOMOL_CONNECT_RUNTIME_TOKEN="$(openssl rand -hex 32)"
 npm run dev
 ```
+
+Each connection belongs to one owner. To run actions, create a runtime token for an owner with
+`POST /api/runtime-tokens` and the `x-oo-connector-owner` header: see the [quickstart](docs/quickstart.md) and
+[connection owners](docs/runtime-api.md#connection-owners). Upgrading a database from an earlier release is
+one-way; its records move to the owner `local-admin`.
 
 See [startup requirements and disabled features](docs/configuration.md#startup-requirements-and-disabled-features).
 

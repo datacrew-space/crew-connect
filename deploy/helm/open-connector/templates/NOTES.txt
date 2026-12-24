@@ -38,11 +38,12 @@ database automatically on first start.
 
 {{- end }}
 
-Smoke-test a no-auth Action. /v1 needs a runtime token: `secret.runtimeToken`,
-or one created through POST /api/runtime-tokens with the admin token.
+Smoke-test a no-auth Action. Running one needs a connection owner: use the admin token and name the owner,
+or a token created through POST /api/runtime-tokens. `secret.runtimeToken` has no owner and reads the catalog only.
 
   curl -s -X POST http://localhost:{{ .Values.service.port }}/v1/actions/hackernews.get_top_stories \
-    -H "authorization: Bearer $RUNTIME_TOKEN" \
+    -H "authorization: Bearer $ADMIN_TOKEN" \
+    -H 'x-oo-connector-owner: local-admin' \
     -H 'content-type: application/json' \
     -d '{"input":{}}'
 
