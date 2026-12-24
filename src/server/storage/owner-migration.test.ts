@@ -24,6 +24,9 @@ const credential: Extract<ResolvedCredential, { authType: "api_key" }> = {
   profile: { accountId: "old", displayName: "old", grantedScopes: [] },
   metadata: {},
 };
+// Stored values as the previous release encoded them: neither names an owner.
+const oldSignIn = { state: "state-1", service: "example", connectionName: "work", createdAt };
+const oldSubscription = { id: "subscription-1", mode: "resource", service: "example", connectionId: "connection-1" };
 const tables = [
   "connections",
   "connection_retirements",
@@ -35,14 +38,14 @@ const tables = [
 ];
 
 /** One row in every table that gains an owner, written the way the previous release wrote it. */
-function oldRows(secret: string, run: string): string {
+function oldRows(secret: string, run: string, signIn = secret, subscription = secret): string {
   return `
     insert into connections (id, service, connection_name, value, updated_at, revision)
       values ('connection-1', 'example', 'work', '${secret}', '${createdAt}', 'revision-1');
     insert into connection_retirements (service, connection_name, generation)
       values ('example', 'work', 'generation-1');
     insert into oauth_states (state, value, created_at, service, connection_name)
-      values ('state-1', '${secret}', '${createdAt}', 'example', 'work');
+      values ('state-1', '${signIn}', '${createdAt}', 'example', 'work');
     insert into runtime_tokens (id, name, token_hash, created_at)
       values ('token-1', 'old', '${hashRuntimeToken(tokenText)}', '${createdAt}');
     insert into runs (id, action_id, started_at, completed_at, ok, value, service, caller)
@@ -50,7 +53,7 @@ function oldRows(secret: string, run: string): string {
     insert into idempotency_records (key_hash, claim_id, request_hash, state, created_at, expires_at)
       values ('key-1', 'claim-1', 'request-1', 'in_progress', '${createdAt}', '2099-01-01T00:00:00.000Z');
     insert into trigger_subscriptions (id, mode, token_id, connection_id, trigger_id, status, reconcile_at, value)
-      values ('subscription-1', 'poll', 'token-1', 'connection-1', 'example.on_event', 'active', 1, '${secret}');
+      values ('subscription-1', 'poll', 'token-1', 'connection-1', 'example.on_event', 'active', 1, '${subscription}');
   `;
 }
 
@@ -84,6 +87,8 @@ describe("moving stored records to an owner", () => {
           durationMs: 0,
           ok: true,
         }),
+        await codec.encode(JSON.stringify(oldSignIn)),
+        await codec.encode(JSON.stringify(oldSubscription)),
       ),
     );
     raw.close();
@@ -113,6 +118,14 @@ describe("moving stored records to an owner", () => {
         owner: migratedOwnerId,
       });
       await expect(database.runLogStore.get(otherOwner, "run-1")).resolves.toBeUndefined();
+      await expect(database.triggerStore.getFlowTrigger("subscription-1")).resolves.toEqual({
+        ...oldSubscription,
+        ownerId: migratedOwnerId,
+      });
+      await expect(database.oauthStateStore.take("state-1")).resolves.toEqual({
+        ...oldSignIn,
+        owner: migratedOwnerId,
+      });
     } finally {
       database.close();
     }
@@ -120,7 +133,9 @@ describe("moving stored records to an owner", () => {
     const raw = new DatabaseSync(filename);
     try {
       for (const table of tables) {
-        expect([table, raw.prepare(`select owner from ${table}`).all()]).toEqual([table, [{ owner: migratedOwnerId }]]);
+        // The sign-in was taken above, so its table is empty by now.
+        const rows = table === "oauth_states" ? [] : [{ owner: migratedOwnerId }];
+        expect([table, raw.prepare(`select owner from ${table}`).all()]).toEqual([table, rows]);
       }
     } finally {
       raw.close();

@@ -41,7 +41,9 @@ For OOMOL-hosted connector services, use `Connector` for personal connections or
 for end-user connections in a SaaS product. All clients use the same Action model; the gateway keeps
 provider credentials behind the runtime boundary, authorizes the request, and executes the provider
 Action. The SDK is a client; provider integrations and the OAuth credential lifecycle run on the
-gateway. `OpenConnector.connect.*` can create connections with a separate `adminToken`, while
+gateway. `OpenConnector.connect.*` can create connections with a separate `adminToken`. A
+crew-connect runtime also needs the [owner](runtime-api.md#connection-owners) header on admin calls, which this
+guide does not show the SDK sending; use `POST /api/connections/:service` with `x-oo-connector-owner` instead. While
 ordinary Action calls use `runtimeToken`. OAuth client setup, token creation, and deleting
 connections remain Web Console administration.
 

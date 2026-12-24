@@ -67,7 +67,7 @@ fly secrets set \
 ```
 
 The static `OOMOL_CONNECT_RUNTIME_TOKEN` has no [connection owner](runtime-api.md#connection-owners) and reads
-the catalog only. To run actions, create a token for an owner through `POST /api/runtime-tokens`.
+providers and actions listings only (action search answers 403). To run actions, create a token for an owner through `POST /api/runtime-tokens`.
 
 Keep `OOMOL_CONNECT_ENCRYPTION_KEY` in a password manager or another external secrets vault. If the
 key is lost, encrypted credentials, OAuth client configuration, and completed idempotent Action

@@ -29,7 +29,8 @@ and [maintenance](saas-maintenance.md) for backup restoration versus independent
 
 The commands on this page assume `OOMOL_CONNECT_ADMIN_TOKEN`, `OOMOL_CONNECT_ENCRYPTION_KEY` and
 `OOMOL_CONNECT_RUNTIME_TOKEN` (a stored token created for owner `local-admin`) are exported, as in the
-[quickstart](quickstart.md). Each connection belongs to one [owner](runtime-api.md#connection-owners). The web console is disabled.
+[quickstart](quickstart.md). `OOMOL_CONNECT_RUNTIME_TOKEN` belongs in the client shell only: unset it before
+`npm run dev`, or the server treats it as its ownerless static token. Each connection belongs to one [owner](runtime-api.md#connection-owners). The web console is disabled.
 
 ## Encryption
 

@@ -26,8 +26,10 @@ export OOMOL_CONNECT_RUNTIME_TOKEN="<token from the response>"
 ```
 
 The `/v1` examples below need `-H "authorization: Bearer $OOMOL_CONNECT_RUNTIME_TOKEN"`,
-and `/api` and `/docs` need the admin token. The later `npm run dev` examples assume these variables are
-still exported.
+and `/api` and `/docs` need the admin token. Export it only in the shell that sends requests. A server started with `OOMOL_CONNECT_RUNTIME_TOKEN` set treats
+that value as its static runtime token, which has no owner, so the token's requests answer
+`403 connection_owner_required`. Run `unset OOMOL_CONNECT_RUNTIME_TOKEN` before `npm run dev` in such a shell.
+The later `npm run dev` examples assume the admin token and encryption key are still exported.
 
 `npm install` and `npm run dev` create local generated files when they are missing or stale.
 
@@ -222,8 +224,8 @@ curl -s http://localhost:3000/api/actions \
 
 Create persistent runtime tokens for `/v1` and `/mcp` with `POST /api/runtime-tokens`; only token hashes are
 stored in the selected runtime database. Persistent tokens have no provider proxy access unless their independent
-`allowedProxies` grant includes the provider service or `*`. `OOMOL_CONNECT_RUNTIME_TOKEN` remains
-available for bootstrap scripts.
+`allowedProxies` grant includes the provider service or `*`. A server-side `OOMOL_CONNECT_RUNTIME_TOKEN` is still
+accepted, but it has no owner: it lists providers and actions only.
 
 The server binds to `127.0.0.1` by default. Set `HOST=0.0.0.0` only when the runtime must be
 reachable from outside the local machine or container.

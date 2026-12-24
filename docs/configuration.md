@@ -151,7 +151,7 @@ Clients send the access token as `Authorization: Bearer <jwt>`.
 JWT authentication is additive: the bootstrap runtime token and persistent `oct_...` tokens remain
 valid when JWT verification is configured. For a JWT-only deployment, leave
 `OOMOL_CONNECT_RUNTIME_TOKEN` unset and revoke any persistent runtime tokens. JWTs have no
-[connection owner](runtime-api.md#connection-owners), so a JWT-only deployment serves the catalog only. JWTs do not grant
+[connection owner](runtime-api.md#connection-owners), so a JWT-only deployment only lists providers and actions. JWTs do not grant
 access to the admin API or docs, which need `OOMOL_CONNECT_ADMIN_TOKEN`.
 
 OpenConnector acts only as a resource server. It does not implement OIDC discovery or login, accept

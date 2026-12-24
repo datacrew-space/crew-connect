@@ -77,7 +77,7 @@ original request URL when you forward.
 | `publicOrigin`           | External HTTP(S) URL. A path is a mount prefix. Required.                                                            |
 | `encryptionKey`          | Encrypts stored credentials and OAuth state. Omit to store them in plain text.                                       |
 | `adminToken`             | Bearer token for management APIs. Omit to leave them open.                                                           |
-| `runtimeToken`           | Static bearer token for `/v1` and `/mcp`. It has no connection owner: catalog only.                                  |
+| `runtimeToken`           | Static bearer token for `/v1` and `/mcp`. It has no connection owner: lists providers and actions only, no search.   |
 | `jwt`                    | `{ jwksUri, issuer, audience }` to verify `/v1` bearer tokens as JWTs.                                               |
 | `postgres`               | `{ connectionString }` to use PostgreSQL instead of SQLite under `dataDir`.                                          |
 | `actionPolicy`           | Allow or block actions and proxies by name (`service.*` and `*` are accepted).                                       |

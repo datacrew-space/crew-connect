@@ -19,6 +19,10 @@ curl -s -X POST http://localhost:3000/api/runtime-tokens \
 export OOMOL_CONNECT_RUNTIME_TOKEN="<the token from that response>"
 ```
 
+Export it only in the shell that sends requests. A server started with `OOMOL_CONNECT_RUNTIME_TOKEN` set treats
+that value as its static runtime token, which has no owner, so the token's requests answer
+`403 connection_owner_required`. Run `unset OOMOL_CONNECT_RUNTIME_TOKEN` before starting the server in such a shell.
+
 The runtime requires a bearer token. Set `OOMOL_CONNECT_RUNTIME_TOKEN` when running this example.
 
 List the MCP-style tools derived from the local action catalog:

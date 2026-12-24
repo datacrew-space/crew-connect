@@ -389,7 +389,12 @@ describe("Trigger runtime HTTP boundary", () => {
     const theirs = await request(reconcile(), created.token);
     const missing = await request(reconcile(), created.token, "no-such-connection");
     expect(theirs.status).toBe(404);
-    expect((await theirs.json()).errorCode).toBe((await missing.json()).errorCode);
+    expect(missing.status).toBe(404);
+    const answer = async (response: Response) => {
+      const { errorCode, message } = await response.json();
+      return { errorCode, message };
+    };
+    expect(await answer(theirs)).toEqual(await answer(missing));
     expect((await database.triggerStore.getFlowTrigger(id))?.status).toBe("active");
   });
 
