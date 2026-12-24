@@ -10,18 +10,8 @@
   "assets": {
     "directory": "dist/web",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    "run_worker_first": [
-      "/.well-known/*",
-      "/api/*",
-      "/v1/*",
-      "/mcp*",
-      "/oauth/*",
-      "/docs",
-      "/docs/*",
-      "/openapi.json",
-      "/health",
-    ],
+    // Every request goes to the Worker, so the disabled Web Console is never served straight from assets.
+    "run_worker_first": true,
   },
   // Optional ChatGPT-compatible MCP OAuth: create a dedicated KV namespace, then enable:
   // "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "<oauth-kv-id>" }],

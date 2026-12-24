@@ -1,26 +1,25 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ChildProcess } from "node:child_process";
 
 import { spawn, spawnSync } from "node:child_process";
+import { assertStartupSecrets } from "../src/server/startup-secrets.ts";
 
 interface DevProcess {
   name: string;
   child: ChildProcess;
 }
 
-const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
-
+// Fail here rather than in the child: `node --watch` keeps running after the server refuses to start.
+assertStartupSecrets(process.env);
 runChecked(process.execPath, ["scripts/ensure-generated.ts"]);
 
 const apiPort = process.env.PORT ?? "3000";
-process.env.OOMOL_CONNECT_ORIGIN ??= "http://localhost:5173";
 
 const processes: DevProcess[] = [
   startProcess("api", process.execPath, ["--watch", "--watch-preserve-output", "src/server/index.ts"]),
-  startProcess("web", npmCommand, ["run", "dev", "--workspace", "web", "--", "--clearScreen", "false"]),
 ];
 
 console.log(`API runtime: http://localhost:${apiPort}`);
-console.log("Web console: http://localhost:5173");
 
 await waitForProcesses(processes);
 
