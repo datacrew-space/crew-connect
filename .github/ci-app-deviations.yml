@@ -1,19 +1,5 @@
-# State of this repository's CI callers against scaffold/app/ of app-baseline: the library profile (hosted
-# runners only, no pull_request_target). Each deviation is {workflow, field, value, reason}.
-# See docs/adopting-ci.md.
+# State of this repository's CI callers against scaffold/library/ of app-baseline: the library profile (public
+# repository, runner picked by the selector in ci.yml, no pull_request_target). Each deviation is
+# {workflow, field, value, reason}. See docs/adopting-ci.md.
 profile: library
-# Known drift with no deviation field: ci.yml uses the runner selector (cubby for trusted accounts), which the
-# library profile still forbids. app-baseline has to learn the gated-public case.
-deviations:
-  - workflow: claude-code-review.yml
-    field: pin
-    value: "17eac7e8d11c67015077bc0fb72b06518010612b"
-    reason: "First ci-workflows commit that picks self-hosted by account in a public repository (ADR 0002, 2026-12-16)."
-  - workflow: dispatch-ready-issues.yml
-    field: pin
-    value: "17eac7e8d11c67015077bc0fb72b06518010612b"
-    reason: "First ci-workflows commit that picks self-hosted by account in a public repository (ADR 0002, 2026-12-16)."
-  - workflow: ready-when-green.yml
-    field: pin
-    value: "17eac7e8d11c67015077bc0fb72b06518010612b"
-    reason: "First ci-workflows commit that picks self-hosted by account in a public repository (ADR 0002, 2026-12-16)."
+deviations: []
