@@ -126,9 +126,9 @@ responsibility for securing their deployment. At minimum:
   sensitive provider data. The raw `Idempotency-Key` is not stored, but its hash, request
   fingerprint, claim state, and timestamps remain unencrypted metadata. Store the encryption key
   outside the database; losing it makes encrypted records unrecoverable.
-- **Require authentication.** Set `OOMOL_CONNECT_ADMIN_TOKEN` to protect `/api`, `/docs`, and the Web
-  Console, and issue scoped runtime tokens or configure JWT access-token verification for `/v1` and
-  `/mcp`. Both admin and runtime authentication are disabled by default for local development.
+- **Require authentication.** `OOMOL_CONNECT_ADMIN_TOKEN` protects `/api` and `/docs`. Issue scoped runtime tokens or configure JWT access-token verification for `/v1` and
+  `/mcp`. The server refuses to start without the admin token and the encryption key, and `/v1` and
+  `/mcp` never accept anonymous callers.
 - **Control network exposure.** The Node server binds `127.0.0.1` by default; the Docker image binds
   `0.0.0.0`. Only expose the gateway on a trusted network or behind an authenticated proxy, and never
   expose it publicly without admin and runtime authentication enabled.

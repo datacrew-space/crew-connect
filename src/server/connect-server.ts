@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CatalogStore } from "../catalog-store.ts";
 import type { ConnectionService } from "../connection-service.ts";
 import type { ActionSearchIndexProvider } from "../core/action-search.ts";
@@ -42,6 +43,7 @@ import { createMarketplaceRoutes } from "./api/marketplace-routes.ts";
 import { createMcpRoutes, loadMcpModule } from "./api/mcp-routes.ts";
 import { createPolicyRoutes } from "./api/policy-routes.ts";
 import { createPolicySnapshotProvider } from "./api/policy-snapshot.ts";
+import { createRouteClassGate } from "./api/route-classes.ts";
 import { createRunLogRoutes } from "./api/run-log-routes.ts";
 import { executionFailureStatus } from "./api/runtime-api.ts";
 import { writeRuntimeFailure, writeRuntimeSuccess } from "./api/runtime-api.ts";
@@ -90,6 +92,8 @@ export interface IConnectServerOptions {
   runtimePolicyStore: IRuntimePolicyStore;
   actionSearch?: ActionSearchIndexProvider;
   registerStaticRoutes?: (app: Hono) => void;
+  /** Serve routes classed `disabled` and the console fallback. No server entry point sets it. */
+  mountDisabledRoutes?: boolean;
   logger?: RuntimeLogger;
   compressApiResponses?: boolean;
   serveDocumentation?: boolean;
@@ -137,6 +141,8 @@ export class ConnectServer {
   createApp(): Hono {
     const app = new Hono();
     const auth = this.options.auth ?? {};
+
+    app.use("*", createRouteClassGate({ mountDisabledRoutes: this.options.mountDisabledRoutes }));
 
     app.use("*", async (_context, next) => {
       await withRuntimeExecution(this.options, { operation: "runtime" }, next);
@@ -297,7 +303,7 @@ export class ConnectServer {
     );
 
     // Without a console the API owns every unknown path; a console host layers its fallback over these 404s.
-    if (this.options.registerStaticRoutes) this.options.registerStaticRoutes(app);
+    if (this.options.registerStaticRoutes && this.options.mountDisabledRoutes) this.options.registerStaticRoutes(app);
     else app.notFound(notFound);
 
     app.onError((error, context) => {

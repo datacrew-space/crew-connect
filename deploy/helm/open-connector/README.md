@@ -2,15 +2,20 @@
 
 A production-grade Helm chart for [OpenConnector](https://github.com/oomol-lab/open-connector) - the open-source connector gateway for AI agents.
 
-The chart defaults mirror `docker compose up`. The only required input is an admin token (`secret.adminToken` or `secret.existingSecret`) - the chart refuses to install without one unless you explicitly pass `insecureDevelopment=true` for loopback-only experimentation. Flip a handful of switches in your prod values overlay to enable Ingress, autoscaling, network policy, and PostgreSQL-backed migrations.
+The chart defaults mirror `docker compose up`. The required inputs are an admin token and an encryption key (`secret.adminToken` and `secret.encryptionKey`, or `secret.existingSecret`); the chart refuses to install without them. Flip a handful of switches in your prod values overlay to enable Ingress, autoscaling, network policy, and PostgreSQL-backed migrations.
+
+> The default `image.repository` is upstream's image, which has none of this fork's protections. Build this
+> fork with `docker/Dockerfile`, push it to your registry and set `image.repository` and `image.tag`.
 
 ## TL;DR
 
 ```bash
 # 1. Try it locally (mirrors `docker compose up`)
+RUNTIME_TOKEN="$(openssl rand -hex 24)"
 helm install open-connector ./deploy/helm/open-connector \
   --set secret.encryptionKey="$(openssl rand -hex 32)" \
   --set secret.adminToken="$(openssl rand -hex 24)" \
+  --set secret.runtimeToken="$RUNTIME_TOKEN" \
   --namespace open-connector --create-namespace
 
 # 2. Port-forward and verify
@@ -20,6 +25,7 @@ curl -s http://localhost:3000/health
 
 # 3. Smoke-test a no-auth Action
 curl -s -X POST http://localhost:3000/v1/actions/hackernews.get_top_stories \
+  -H "authorization: Bearer $RUNTIME_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"input":{}}'
 ```
@@ -30,6 +36,7 @@ without cloning the repository:
 ```bash
 helm install open-connector oci://ghcr.io/oomol-lab/charts/open-connector \
   --version <chart-version> \
+  --set secret.encryptionKey="$(openssl rand -hex 32)" \
   --set secret.adminToken="$(openssl rand -hex 24)" \
   --namespace open-connector --create-namespace
 ```
@@ -121,27 +128,26 @@ helm upgrade --install open-connector ./deploy/helm/open-connector \
 
 ## Configuration
 
-| Value                         | Description                                                      | Default                            |
-| ----------------------------- | ---------------------------------------------------------------- | ---------------------------------- |
-| `replicaCount`                | Number of Deployment replicas                                    | `1`                                |
-| `image.repository`            | OCI image                                                        | `ghcr.io/oomol-lab/open-connector` |
-| `image.tag`                   | Image tag                                                        | `latest`                           |
-| `imageDigest`                 | Pin by digest (overrides `tag`)                                  | `""`                               |
-| `service.type`                | `ClusterIP` / `NodePort` / `LoadBalancer`                        | `ClusterIP`                        |
-| `service.port`                | Service port                                                     | `3000`                             |
-| `ingress.enabled`             | Create an Ingress                                                | `false`                            |
-| `persistence.enabled`         | Create a PVC for `/app/data`                                     | `true`                             |
-| `persistence.size`            | PVC size                                                         | `5Gi`                              |
-| `database.enabled`            | Use PostgreSQL instead of SQLite                                 | `false`                            |
-| `database.migration.enabled`  | Run a `migrate` Job as a Helm hook                               | `true`                             |
-| `autoscaling.enabled`         | HPA                                                              | `false`                            |
-| `networkPolicy.enabled`       | Restrict ingress to in-namespace Pods                            | `false`                            |
-| `podDisruptionBudget.enabled` | PDB                                                              | `false`                            |
-| `updateStrategy.type`         | `Recreate` (safe with the RWO data volume)                       | `Recreate`                         |
-| `secret.existingSecret`       | Use a pre-existing Secret                                        | `""`                               |
-| `secret.encryptionKey`        | 32-byte random key (sensitive)                                   | `""`                               |
-| `secret.adminToken`           | Bearer token for /api, /docs, / (sensitive)                      | `""`                               |
-| `insecureDevelopment`         | Allow install without an admin token (loopback experiments ONLY) | `false`                            |
+| Value                         | Description                                           | Default                            |
+| ----------------------------- | ----------------------------------------------------- | ---------------------------------- |
+| `replicaCount`                | Number of Deployment replicas                         | `1`                                |
+| `image.repository`            | OCI image                                             | `ghcr.io/oomol-lab/open-connector` |
+| `image.tag`                   | Image tag                                             | `latest`                           |
+| `imageDigest`                 | Pin by digest (overrides `tag`)                       | `""`                               |
+| `service.type`                | `ClusterIP` / `NodePort` / `LoadBalancer`             | `ClusterIP`                        |
+| `service.port`                | Service port                                          | `3000`                             |
+| `ingress.enabled`             | Create an Ingress                                     | `false`                            |
+| `persistence.enabled`         | Create a PVC for `/app/data`                          | `true`                             |
+| `persistence.size`            | PVC size                                              | `5Gi`                              |
+| `database.enabled`            | Use PostgreSQL instead of SQLite                      | `false`                            |
+| `database.migration.enabled`  | Run a `migrate` Job as a Helm hook                    | `true`                             |
+| `autoscaling.enabled`         | HPA                                                   | `false`                            |
+| `networkPolicy.enabled`       | Restrict ingress to in-namespace Pods                 | `false`                            |
+| `podDisruptionBudget.enabled` | PDB                                                   | `false`                            |
+| `updateStrategy.type`         | `Recreate` (safe with the RWO data volume)            | `Recreate`                         |
+| `secret.existingSecret`       | Use a pre-existing Secret                             | `""`                               |
+| `secret.encryptionKey`        | 32-byte random key; required (sensitive)              | `""`                               |
+| `secret.adminToken`           | Bearer token for /api and /docs; required (sensitive) | `""`                               |
 
 For every key under `config.*` and `secret.*`, see `docs/configuration.md` in the OpenConnector repo.
 
@@ -184,7 +190,7 @@ Even the "easy try" defaults ship hardened:
 - `allowPrivilegeEscalation: false`.
 - `automountServiceAccountToken: false`.
 
-Before going to production, **set `secret.encryptionKey` and `secret.adminToken` to long random values**. The chart refuses to install without an admin token (or `secret.existingSecret`); the only bypass is `insecureDevelopment=true`, which leaves `/api`, `/docs`, and the web console completely unauthenticated and must never be used outside the loopback.
+The server refuses to start without `secret.adminToken` and `secret.encryptionKey`; use long random values. `/v1` and `/mcp` also need a runtime token, and the web console is disabled.
 
 ## Architecture map
 

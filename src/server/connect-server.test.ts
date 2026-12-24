@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CatalogStore } from "../catalog-store.ts";
 import type { IConnectionStore, StoredConnection } from "../connection-store.ts";
 import type { ActionPolicyService } from "../core/action-policy.ts";
@@ -167,17 +168,23 @@ describe("ConnectServer", () => {
     }
 
     it("is disabled without a verification token", async () => {
-      const app = createTestServer([teamsBotProvider]).createApp();
+      const app = createTestServer([teamsBotProvider], { mountDisabledRoutes: true }).createApp();
       expect((await verify(app)).status).toBe(404);
     });
 
     it("requires the dedicated verification token", async () => {
-      const app = createTestServer([teamsBotProvider], { eventVerifyToken: "verify-token" }).createApp();
+      const app = createTestServer([teamsBotProvider], {
+        eventVerifyToken: "verify-token",
+        mountDisabledRoutes: true,
+      }).createApp();
       expect((await verify(app, { authorization: "Bearer wrong" })).status).toBe(401);
     });
 
     it("requires a connected bot, selected the way Actions select a connection", async () => {
-      const app = createTestServer([teamsBotProvider], { eventVerifyToken: "verify-token" }).createApp();
+      const app = createTestServer([teamsBotProvider], {
+        eventVerifyToken: "verify-token",
+        mountDisabledRoutes: true,
+      }).createApp();
       expect((await verify(app)).status).toBe(409);
       expect((await verify(app, { "x-oo-connector-alias": "missing" })).status).toBe(404);
     });
@@ -259,7 +266,7 @@ describe("ConnectServer", () => {
     }
 
     it("is disabled when no verification token is configured", async () => {
-      const app = createTestServer([slackProvider]).createApp();
+      const app = createTestServer([slackProvider], { mountDisabledRoutes: true }).createApp();
       const response = await app.request("/v1/providers/slackbot/events/verify", { method: "POST", body: "{}" });
       expect(response.status).toBe(404);
     });
@@ -267,6 +274,7 @@ describe("ConnectServer", () => {
     it("rejects a missing or wrong bearer token", async () => {
       const app = createTestServer([slackProvider], {
         eventVerifyToken: "verify-token",
+        mountDisabledRoutes: true,
       }).createApp();
       await configure(app);
       expect((await verifyRequest(app, "{}", { authorization: "Bearer wrong" })).status).toBe(401);
@@ -276,6 +284,7 @@ describe("ConnectServer", () => {
     it("reports not configured until appId and signing secret are saved", async () => {
       const app = createTestServer([slackProvider], {
         eventVerifyToken: "verify-token",
+        mountDisabledRoutes: true,
       }).createApp();
       expect((await verifyRequest(app, "{}")).status).toBe(409);
     });
@@ -283,6 +292,7 @@ describe("ConnectServer", () => {
     it("accepts a signed event for the configured app and does not require the admin token", async () => {
       const app = createTestServer([slackProvider], {
         eventVerifyToken: "verify-token",
+        mountDisabledRoutes: true,
         auth: { adminToken: "admin-token", runtimeToken: "runtime-token" },
       }).createApp();
       const configured = await app.request("/api/oauth/configs/slackbot", {
@@ -319,7 +329,10 @@ describe("ConnectServer", () => {
     });
 
     it("accepts a signed form-urlencoded interaction callback", async () => {
-      const app = createTestServer([slackProvider], { eventVerifyToken: "verify-token" }).createApp();
+      const app = createTestServer([slackProvider], {
+        eventVerifyToken: "verify-token",
+        mountDisabledRoutes: true,
+      }).createApp();
       await configure(app);
       const body = "payload=%7B%22type%22%3A%22block_actions%22%7D";
       const response = await verifyRequest(app, body, {
@@ -335,6 +348,7 @@ describe("ConnectServer", () => {
     it("returns a client error for a signed but malformed payload", async () => {
       const app = createTestServer([slackProvider], {
         eventVerifyToken: "verify-token",
+        mountDisabledRoutes: true,
       }).createApp();
       await configure(app);
       const response = await verifyRequest(app, "{");
@@ -345,6 +359,7 @@ describe("ConnectServer", () => {
     it("rejects a forged signature and a foreign app id", async () => {
       const app = createTestServer([slackProvider], {
         eventVerifyToken: "verify-token",
+        mountDisabledRoutes: true,
       }).createApp();
       await configure(app);
       const body = JSON.stringify({
@@ -364,7 +379,10 @@ describe("ConnectServer", () => {
     });
 
     it("preserves omitted secrets and explicitly clears the signing secret", async () => {
-      const app = createTestServer([slackProvider], { eventVerifyToken: "verify-token" }).createApp();
+      const app = createTestServer([slackProvider], {
+        eventVerifyToken: "verify-token",
+        mountDisabledRoutes: true,
+      }).createApp();
       await configure(app);
       const save = (secretExtra: Record<string, string>) =>
         app.request("/api/oauth/configs/slackbot", {
@@ -384,7 +402,10 @@ describe("ConnectServer", () => {
     });
 
     it("accepts a challenge and rejects malformed or foreign challenge envelopes", async () => {
-      const app = createTestServer([slackProvider], { eventVerifyToken: "verify-token" }).createApp();
+      const app = createTestServer([slackProvider], {
+        eventVerifyToken: "verify-token",
+        mountDisabledRoutes: true,
+      }).createApp();
       await configure(app);
       const success = await verifyRequest(app, JSON.stringify({ type: "url_verification", challenge: "hello" }));
       expect(success.status).toBe(200);
@@ -405,6 +426,7 @@ describe("ConnectServer", () => {
     it("rejects requests that declare an oversized body", async () => {
       const app = createTestServer([slackProvider], {
         eventVerifyToken: "verify-token",
+        mountDisabledRoutes: true,
       }).createApp();
       await configure(app);
       const response = await verifyRequest(app, "{}", {
@@ -421,6 +443,7 @@ describe("ConnectServer", () => {
     it("rejects an oversized streamed body without content-length", async () => {
       const app = createTestServer([slackProvider], {
         eventVerifyToken: "verify-token",
+        mountDisabledRoutes: true,
       }).createApp();
       await configure(app);
       const request = new Request("http://localhost:3000/v1/providers/slackbot/events/verify", {
@@ -451,7 +474,7 @@ describe("ConnectServer", () => {
     vi.spyOn(marketplace, "configure").mockRejectedValue(
       new MarketplaceError("marketplace_unavailable", "Marketplace request failed.", status),
     );
-    const app = createTestServer([apiKeyProvider], { marketplace }).createApp();
+    const app = createTestServer([apiKeyProvider], { marketplace, mountDisabledRoutes: true }).createApp();
     const response = await app.request("/api/marketplace", {
       method: "PUT",
       headers: { "content-type": "application/json" },
@@ -476,7 +499,7 @@ describe("ConnectServer", () => {
       name: "Default",
       actions: ["example.echo"],
     });
-    const app = createTestServer([apiKeyProvider], { marketplace }).createApp();
+    const app = createTestServer([apiKeyProvider], { marketplace, mountDisabledRoutes: true }).createApp();
 
     const response = await app.request("/api/marketplace/discovery");
 
@@ -2019,6 +2042,7 @@ describe("ConnectServer", () => {
 
   it("reports local admin auth session state", async () => {
     const app = createTestServer([apiKeyProvider], {
+      mountDisabledRoutes: true,
       auth: { adminToken: "local-token" },
     }).createApp();
 
@@ -2069,6 +2093,7 @@ describe("ConnectServer", () => {
     const issuedAt = Date.parse("2026-07-03T00:00:00.000Z");
     const now = vi.spyOn(Date, "now").mockReturnValue(issuedAt);
     const app = createTestServer([apiKeyProvider], {
+      mountDisabledRoutes: true,
       auth: { adminToken: "local-token" },
     }).createApp();
 
@@ -2090,7 +2115,7 @@ describe("ConnectServer", () => {
   });
 
   it("reports no local admin auth requirement when no admin token is configured", async () => {
-    const app = createTestServer([apiKeyProvider]).createApp();
+    const app = createTestServer([apiKeyProvider], { mountDisabledRoutes: true }).createApp();
 
     const response = await app.request("/api/auth/session");
     expect(response.status).toBe(200);
@@ -4318,6 +4343,7 @@ interface CreateTestServerOptions {
   runtimePolicyStore?: IRuntimePolicyStore;
   runs?: MemoryRunLogStore;
   staticRoot?: string | false;
+  mountDisabledRoutes?: boolean;
   transitFiles?: TransitFileService;
   uploadTransitFile?: (request: Request) => Promise<TransitFileUpload>;
   secretCodec?: ISecretCodec;
@@ -4396,6 +4422,8 @@ function createTestServer(providers: ProviderDefinition[], options: CreateTestSe
     runtimeTokens,
     runtimePolicyStore: options.runtimePolicyStore ?? new MemoryRuntimePolicyStore(),
     registerStaticRoutes: staticRoot ? (app) => registerStaticRoutes(app, { root: staticRoot }) : undefined,
+    // Asking for console assets asks for the console, which is a disabled route group.
+    mountDisabledRoutes: options.mountDisabledRoutes ?? staticRoot !== undefined,
     auth: {
       ...options.auth,
       hasRuntimeTokens: async () => (await runtimeTokens.listTokens()).length > 0,

@@ -1,5 +1,7 @@
 # Instagram OAuth And Actions
 
+> This fork requires `OOMOL_CONNECT_ADMIN_TOKEN` and `OOMOL_CONNECT_ENCRYPTION_KEY`, a runtime token for `/v1` and `/mcp`, and does not serve the web console: see [startup requirements and disabled features](configuration.md#startup-requirements-and-disabled-features). Use the admin API where this page says console.
+
 This guide connects OpenConnector directly to Meta's official Instagram API with an OAuth
 application that you own. OpenConnector does not provide a shared Meta app for this flow. The
 provider supports Instagram Business and Creator accounts only.

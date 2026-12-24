@@ -22,6 +22,10 @@ See [SaaS OAuth](saas-oauth.md) and [D1 maintenance](saas-maintenance.md#offline
 The temporary reset Worker has automatic batch/retry coverage; real D1 reset remains a dedicated
 test-database acceptance step, not a claim established by local test adapters.
 
+This fork's Worker answers 503 until `OOMOL_CONNECT_ADMIN_TOKEN` and `OOMOL_CONNECT_ENCRYPTION_KEY` are
+set, and does not serve the web console. See
+[startup requirements and disabled features](configuration.md#startup-requirements-and-disabled-features).
+
 ## Prerequisites
 
 - A Cloudflare account with Workers, D1, and either R2 or Workers KV access.
@@ -80,10 +84,8 @@ config should use `--config wrangler.local.jsonc`.
 The local Worker preview stores its D1, R2, and KV data under the ignored `.wrangler` directory.
 This data is separate from the remote Cloudflare resources.
 
-Remote secrets set with `wrangler secret put` are not available to the local preview. To test local
-admin authentication and encryption of credentials, OAuth client configuration, and completed
-idempotent Action responses, add separate local values to the ignored `.env` file before starting
-the Worker:
+Remote secrets set with `wrangler secret put` are not available to the local preview. Add separate local
+values to the ignored `.env` file before starting the Worker:
 
 ```dotenv
 OOMOL_CONNECT_ADMIN_TOKEN=replace-with-a-local-admin-token
@@ -97,11 +99,11 @@ npx wrangler d1 migrations apply open-connector --local --config wrangler.local.
 npm run dev:cloudflare
 ```
 
-`npm run dev:cloudflare` generates the catalog, builds the Web Console, copies catalog assets, and
+`npm run dev:cloudflare` generates the catalog, copies catalog assets, and
 runs `wrangler dev --config wrangler.local.jsonc`. The local Worker preview uses the same generated
 provider Action executor registry as the Node runtime.
 
-Check the local Worker and open the Web Console at `http://localhost:8787`:
+Check the local Worker at `http://localhost:8787`:
 
 ```bash
 curl http://localhost:8787/health
@@ -127,7 +129,7 @@ openssl rand -base64 32
 Store the encryption key in a password manager or another external secrets vault. If it is lost or
 replaced without first re-encrypting existing D1 records, encrypted credentials, OAuth client
 configuration, and completed idempotent Action responses cannot be recovered. Keep the admin token
-available to operators who need the Web Console or admin API.
+available to operators who need the admin API.
 
 Paste the generated values when Wrangler prompts for each secret:
 
@@ -142,16 +144,15 @@ Deploy:
 npm run deploy:cloudflare
 ```
 
-`npm run deploy:cloudflare` generates the catalog, builds the Web Console, copies catalog assets,
-and runs `wrangler deploy --config wrangler.local.jsonc --minify`. The copied
-`wrangler.local.jsonc` already maps the built Web Console assets to the `ASSETS` binding used by
-the Worker. `--minify` matters on Workers beyond the upload size limit: a heap snapshot of the
+`npm run deploy:cloudflare` generates the catalog, copies catalog assets,
+and runs `wrangler deploy --config wrangler.local.jsonc --minify`. The `ASSETS` binding serves the
+catalog to the Worker. A `wrangler.local.jsonc` copied from upstream must set `run_worker_first` to
+`true`, or console files left in `dist/web` are still served. `--minify` matters on Workers beyond the upload size limit: a heap snapshot of the
 running isolate (taken through the `wrangler dev` inspector) shows the script source retained as one
 string for as long as the isolate lives, so the 13.8 MiB minified script costs about half the
 isolate memory of the 28.7 MiB unminified one, out of the 128 MB each Worker isolate gets.
 
-Use the Worker URL printed by Wrangler to check the deployed runtime, then open the same URL in a
-browser and enter the admin token to access the Web Console:
+Use the Worker URL printed by Wrangler to check the deployed runtime:
 
 ```bash
 curl https://open-connector.example.workers.dev/health
@@ -168,11 +169,11 @@ To enable OAuth for clients that cannot supply an Authorization header, create a
 npx wrangler kv namespace create open-connector-oauth --binding OAUTH_KV
 ```
 
-Add the returned namespace ID to `kv_namespaces` in `wrangler.local.jsonc`. Keep your existing administrator token and encryption key, and set `OOMOL_CONNECT_ORIGIN` to the gateway's canonical public origin. The example configuration includes the required `global_fetch_strictly_public` flag and routes `/.well-known/*` to the Worker before static assets. OAuth stays disabled without the `OAUTH_KV` binding.
+Add the returned namespace ID to `kv_namespaces` in `wrangler.local.jsonc`. Keep your existing administrator token and encryption key, and set `OOMOL_CONNECT_ORIGIN` to the gateway's canonical public origin. The example configuration includes the required `global_fetch_strictly_public` flag and routes every request to the Worker before static assets. OAuth stays disabled without the `OAUTH_KV` binding.
 
 Use the public `/mcp` URL with OAuth authentication in ChatGPT. Discovery, CIMD, dynamic client registration, S256 PKCE, rotating refresh tokens, and token revocation are provided by `@cloudflare/workers-oauth-provider`. The authorization page requires explicit consent and the administrator token. It grants Action execution through connected accounts, including write Actions, subject to deployment policies; it grants neither administrator access nor raw proxy or trigger access. The administrator token is never issued to the client.
 
-Each approval creates a separate `MCP OAuth • <client name>` API Key. Delete that key in the console to immediately revoke access and refresh. OAuth access tokens expire after one hour and grants after 30 days; expired or superseded grants may leave inactive keys in the console, which can be deleted. Existing runtime tokens continue to work. With OAuth enabled, runtime endpoints remain authenticated even before the first key is created or after the last key is deleted.
+Each approval creates a separate `MCP OAuth • <client name>` API Key. Delete that key with `DELETE /api/runtime-tokens/:id` to immediately revoke access and refresh. OAuth access tokens expire after one hour and grants after 30 days; expired or superseded grants may leave inactive keys in the console, which can be deleted. Existing runtime tokens continue to work. With OAuth enabled, runtime endpoints remain authenticated even before the first key is created or after the last key is deleted.
 
 Run `python3 scripts/test-mcp-oauth.py` against a running Worker to verify discovery, browser-bound consent, PKCE, audience validation, replay rejection, refresh, revocation, permission isolation, and legacy token compatibility. Set `MCP_TEST_ORIGIN` and provide `MCP_TEST_ADMIN_TOKEN` or `MCP_TEST_ADMIN_TOKEN_FILE`; for localhost only, the default test token is `test-admin-token`. The suite creates temporary test API Keys and revokes them on exit. It never follows the client callback or accesses a ChatGPT account. Browser tests should also verify a real form submission and callback: request-origin and Content Security Policy behavior cannot be proven by an HTTP client alone.
 

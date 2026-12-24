@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { RuntimeGrant } from "../storage/runtime-token-service.ts";
 import type { RuntimeJwtVerifier } from "./runtime-jwt.ts";
 import type { Context, MiddlewareHandler } from "hono";
@@ -62,7 +63,7 @@ export function createLocalAuthMiddleware(options: LocalAuthOptions): Middleware
   }
 
   return async (context, next) => {
-    const scope = readAuthScope(context.req.path);
+    const scope = readAuthScope(context.req.path, context.req.method);
     if (isPublicPath(context.req.path, context.req.method)) {
       await next();
       return;
@@ -90,7 +91,7 @@ export function createLocalAuthMiddleware(options: LocalAuthOptions): Middleware
       return;
     }
 
-    // Admin elevation for action runs is only available when an admin token is
+    // Admin elevation, for action runs and transit file reads, is only available when an admin token is
     // configured. Without that, a missing admin token must not open POST
     // /v1/actions/* while runtime tokens/JWT are otherwise enforcing auth.
     if (
@@ -144,7 +145,6 @@ function isPublicPath(path: string, method: string): boolean {
     path.startsWith("/oauth/callback/") ||
     (method === "GET" && path === "/api/auth/session") ||
     (method === "POST" && path === "/api/auth/logout") ||
-    (method === "GET" && path.startsWith("/api/files/")) ||
     // This route performs its own dedicated bearer check; the global admin/runtime
     // middleware must not require a different token.
     (method === "POST" && path === "/v1/providers/slackbot/events/verify") ||
@@ -280,13 +280,18 @@ function normalizeToken(token: string | undefined): string | undefined {
   return value ? value : undefined;
 }
 
-function readAuthScope(path: string): AuthScope {
+function isTransitFileRead(path: string, method: string): boolean {
+  return (method === "GET" || method === "HEAD") && path.startsWith("/api/files/");
+}
+
+function readAuthScope(path: string, method: string): AuthScope {
   if (isConnectionManagementPath(path)) return "admin";
+  if (isTransitFileRead(path, method)) return "runtime";
   return path === "/mcp" || path.startsWith("/mcp/") || path === "/v1" || path.startsWith("/v1/") ? "runtime" : "admin";
 }
 
 function canUseAdminAuth(path: string, method: string): boolean {
-  return method === "POST" && /^\/v1\/actions\/[^/]+$/.test(path);
+  return isTransitFileRead(path, method) || (method === "POST" && /^\/v1\/actions\/[^/]+$/.test(path));
 }
 
 function tokenForScope(options: LocalAuthOptions, scope: AuthScope): string | undefined {

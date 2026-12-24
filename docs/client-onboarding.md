@@ -1,5 +1,7 @@
 # Use your self-hosted gateway from a client
 
+> This fork requires `OOMOL_CONNECT_ADMIN_TOKEN` and `OOMOL_CONNECT_ENCRYPTION_KEY`, a runtime token for `/v1` and `/mcp`, and does not serve the web console: see [startup requirements and disabled features](configuration.md#startup-requirements-and-disabled-features). Use the admin API where this page says console.
+
 After deploying OpenConnector, open **Connect clients** in the Web Console. It provides MCP, CLI,
 and SDK examples that use your gateway address. Changing that address also updates the examples on
 Action detail pages during the same console session.

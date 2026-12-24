@@ -1,5 +1,8 @@
+# Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 # Runs the prebuilt image published to GHCR. To build from source instead, add
 # the build overlay: docker compose -f docker-compose.yml -f docker-compose.build.yml up --build
+# These protections belong to this fork. The published ghcr.io/oomol-lab/open-connector image is upstream's and
+# has none of them: build this fork (docker-compose.build.yml) instead of pulling it.
 services:
   connector:
     image: ghcr.io/oomol-lab/open-connector:latest
@@ -13,8 +16,10 @@ services:
       OOMOL_CONNECT_DATABASE_POOL_MAX:
       OOMOL_CONNECT_DATABASE_CONNECT_TIMEOUT_MS:
       OOMOL_CONNECT_ORIGIN:
-      OOMOL_CONNECT_ENCRYPTION_KEY:
-      OOMOL_CONNECT_ADMIN_TOKEN:
+      # Required: the server refuses to start without them.
+      OOMOL_CONNECT_ENCRYPTION_KEY: ${OOMOL_CONNECT_ENCRYPTION_KEY:?set OOMOL_CONNECT_ENCRYPTION_KEY}
+      OOMOL_CONNECT_ADMIN_TOKEN: ${OOMOL_CONNECT_ADMIN_TOKEN:?set OOMOL_CONNECT_ADMIN_TOKEN}
+      # /v1 and /mcp need this, a token created through the admin API, or a JWT.
       OOMOL_CONNECT_RUNTIME_TOKEN:
       OOMOL_CONNECT_ALLOWED_CUSTOM_OAUTH:
       OOMOL_CONNECT_JWKS_URI:

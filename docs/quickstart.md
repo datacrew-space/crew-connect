@@ -1,15 +1,23 @@
 # Quickstart
 
-Install dependencies and start the local development servers:
+Install dependencies, set the two required secrets plus a runtime token, and start the server:
 
 ```bash
 npm install
+export OOMOL_CONNECT_ADMIN_TOKEN="$(openssl rand -hex 32)"
+export OOMOL_CONNECT_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+export OOMOL_CONNECT_RUNTIME_TOKEN="$(openssl rand -hex 32)"
 npm run dev
 ```
 
+The server refuses to start without the admin token and the encryption key. Keep the key: stored data
+cannot be read without it. The `/v1` examples below need `-H "authorization: Bearer $OOMOL_CONNECT_RUNTIME_TOKEN"`,
+and `/api` and `/docs` need the admin token. The later `npm run dev` examples assume these variables are
+still exported.
+
 `npm install` and `npm run dev` create local generated files when they are missing or stale.
 
-Open the API reference at `http://localhost:3000/docs`.
+The API reference is at `http://localhost:3000/docs` (admin token required).
 
 ## Run A No-Auth Action
 
@@ -17,6 +25,7 @@ Hacker News does not need credentials, so it is the fastest way to verify the ru
 
 ```bash
 curl -s -X POST http://localhost:3000/v1/actions/hackernews.get_top_stories \
+  -H "authorization: Bearer $OOMOL_CONNECT_RUNTIME_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"input":{}}'
 ```
@@ -26,25 +35,29 @@ curl -s -X POST http://localhost:3000/v1/actions/hackernews.get_top_stories \
 List services that expose actions:
 
 ```bash
-curl -s http://localhost:3000/v1/actions
+curl -s http://localhost:3000/v1/actions \
+  -H "authorization: Bearer $OOMOL_CONNECT_RUNTIME_TOKEN"
 ```
 
 List action contracts for one service:
 
 ```bash
-curl -s "http://localhost:3000/v1/actions?service=hackernews"
+curl -s "http://localhost:3000/v1/actions?service=hackernews" \
+  -H "authorization: Bearer $OOMOL_CONNECT_RUNTIME_TOKEN"
 ```
 
 Get a local markdown guide for one action:
 
 ```bash
-curl -s http://localhost:3000/api/actions/hackernews.get_top_stories/agent.md
+curl -s http://localhost:3000/api/actions/hackernews.get_top_stories/agent.md \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN"
 ```
 
 Inspect local connections and the account identity exposed to users and agents:
 
 ```bash
-curl -s http://localhost:3000/api/connections
+curl -s http://localhost:3000/api/connections \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN"
 ```
 
 ## Configure An API Key Connection
@@ -52,13 +65,15 @@ curl -s http://localhost:3000/api/connections
 Inspect the provider to see supported auth types and credential fields:
 
 ```bash
-curl -s http://localhost:3000/api/providers/github
+curl -s http://localhost:3000/api/providers/github \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN"
 ```
 
 Store the default API key connection:
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/connections/github \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"authType":"api_key","values":{"apiKey":"github_pat_..."}}'
 ```
@@ -67,6 +82,7 @@ Store a named API key connection:
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/connections/github \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"authType":"api_key","connectionName":"work","values":{"apiKey":"github_pat_..."}}'
 ```
@@ -75,6 +91,7 @@ Execute an action with that default connection:
 
 ```bash
 curl -s -X POST http://localhost:3000/v1/actions/github.get_current_user \
+  -H "authorization: Bearer $OOMOL_CONNECT_RUNTIME_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"input":{}}'
 ```
@@ -84,7 +101,8 @@ curl -s -X POST http://localhost:3000/v1/actions/github.get_current_user \
 List OAuth configs and copy the `expectedRedirectUri` for your provider:
 
 ```bash
-curl -s http://localhost:3000/api/oauth/configs
+curl -s http://localhost:3000/api/oauth/configs \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN"
 ```
 
 Paste that exact callback URL into your provider OAuth app. With the default port, GitHub uses:
@@ -99,6 +117,7 @@ Store the provider OAuth client:
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/oauth/configs/github \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"clientId":"...","clientSecret":"..."}'
 ```
@@ -116,16 +135,7 @@ After the browser callback completes, the OAuth credential is stored as the defa
 
 ## Web Console
 
-For local development, open the Web Console at `http://localhost:5173`. The Vite dev server proxies
-API requests to the runtime on `http://localhost:3000`.
-
-For a built console served by the Node runtime, build the `web` workspace and start only the API
-server:
-
-```bash
-npm run build:web
-npm run start
-```
+The web console is disabled in this fork. Use the admin API.
 
 ## Cloudflare Workers Preview
 
@@ -179,19 +189,19 @@ Set `OOMOL_CONNECT_ENCRYPTION_KEY` to encrypt stored credentials, OAuth client c
 completed idempotent Action responses:
 
 ```bash
-OOMOL_CONNECT_ENCRYPTION_KEY="replace-with-a-long-random-secret" npm run dev
+OOMOL_CONNECT_ENCRYPTION_KEY="replace-with-a-long-random-secret" \
+OOMOL_CONNECT_ADMIN_TOKEN="replace-with-an-admin-token" \
+npm run dev
 ```
 
-Set an admin bearer token when the admin API or web console is reachable outside your own shell:
+Call the admin API and docs with the admin token:
 
 ```bash
-OOMOL_CONNECT_ADMIN_TOKEN="replace-with-an-admin-token" npm run dev
 curl -s http://localhost:3000/api/actions \
-  -H "authorization: Bearer replace-with-an-admin-token"
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN"
 ```
 
-Use the admin token for `/api`, `/docs`, and the web console. Create persistent runtime tokens for
-`/v1` and `/mcp` from the web console Access tab or `POST /api/runtime-tokens`; only token hashes are
+Create persistent runtime tokens for `/v1` and `/mcp` with `POST /api/runtime-tokens`; only token hashes are
 stored in the selected runtime database. Persistent tokens have no provider proxy access unless their independent
 `allowedProxies` grant includes the provider service or `*`. `OOMOL_CONNECT_RUNTIME_TOKEN` remains
 available for bootstrap scripts.

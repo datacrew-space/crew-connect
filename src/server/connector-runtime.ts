@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ActionPolicyConfig } from "../core/action-policy.ts";
 import type { ProviderHttpDispatchOptions } from "../core/provider-http-dispatch.ts";
 import type { ProviderNetworkPolicy } from "../core/provider-network-policy.ts";
@@ -70,6 +71,8 @@ export interface ConnectorRuntimeOptions {
   adminToken?: string;
   /** Static bearer token for the /v1 and /mcp execution API. JWT verification and console-issued tokens are the alternatives. */
   runtimeToken?: string;
+  /** Refuse `/v1` and `/mcp` without a runtime token or JWT even when none is configured. The server entry point sets it. */
+  requireRuntimeAuth?: boolean;
   /** Dedicated bearer token for inbound provider event verification. Kept separate from the admin token. */
   eventVerifyToken?: string;
   /** Verify /v1 bearer tokens as JWTs against a JWKS endpoint. */
@@ -211,6 +214,7 @@ export async function createConnectorRuntime(options: ConnectorRuntimeOptions): 
       secretCodec,
       adminToken: options.adminToken,
       runtimeToken: options.runtimeToken,
+      requireRuntimeAuth: options.requireRuntimeAuth,
       eventVerifyToken: options.eventVerifyToken,
       verifyRuntimeJwt,
       actionPolicy: new ActionPolicyService(options.actionPolicy),

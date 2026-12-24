@@ -9,6 +9,11 @@ can run it without cloning the repository or building anything. The image is:
 ghcr.io/oomol-lab/open-connector
 ```
 
+The published image is upstream's and has none of this fork's protections: it starts without secrets
+and serves the console. Build this fork instead with
+`docker compose -f docker-compose.yml -f docker-compose.build.yml up --build`. The fork requires
+`OOMOL_CONNECT_ADMIN_TOKEN` and `OOMOL_CONNECT_ENCRYPTION_KEY`, and Compose refuses to start without them.
+
 ## Choose A Tag
 
 | Tag                 | Points at                            | Use it when                                                    |
@@ -46,7 +51,7 @@ The image listens on port `3000`, binds to `0.0.0.0`, and stores runtime data in
 First generate the runtime secrets and save them somewhere safe. `OOMOL_CONNECT_ENCRYPTION_KEY`
 encrypts stored credentials, OAuth client configuration, and completed idempotent Action responses;
 if it is lost, the encrypted data in `/app/data` cannot be recovered.
-`OOMOL_CONNECT_ADMIN_TOKEN` authenticates the admin API and console.
+`OOMOL_CONNECT_ADMIN_TOKEN` authenticates the admin API.
 
 ```bash
 # Save both values in a password manager or secrets vault before running.
@@ -106,6 +111,9 @@ With `OOMOL_CONNECT_DATABASE_URL` exported, run PostgreSQL migrations as a one-o
 ```bash
 docker compose run --rm connector migrate
 ```
+
+`migrate` itself needs no secrets, but Compose resolves the whole file first, so both
+`OOMOL_CONNECT_ADMIN_TOKEN` and `OOMOL_CONNECT_ENCRYPTION_KEY` must be exported here too.
 
 To build from source instead of pulling, add the build overlay:
 

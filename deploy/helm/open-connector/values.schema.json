@@ -200,7 +200,6 @@
         "maxUnavailable": { "type": ["string", "integer"] }
       }
     },
-    "insecureDevelopment": { "type": "boolean" },
     "networkPolicy": {
       "type": "object",
       "properties": {

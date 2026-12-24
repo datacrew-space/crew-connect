@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CloudflareEnv } from "./cloudflare-env.ts";
 import type { OAuthProviderOptions, OAuthResourceAuth } from "@cloudflare/workers-oauth-provider";
 
@@ -10,6 +11,7 @@ import OAuthProvider, {
 } from "@cloudflare/workers-oauth-provider";
 import { timingSafeEqual } from "node:crypto";
 import { readBoundedResponseBytes } from "../../core/request.ts";
+import { mcpOAuthPaths } from "../api/route-classes.ts";
 import { D1RuntimeDatabase } from "../storage/d1/runtime-store.ts";
 import { RuntimeTokenService } from "../storage/runtime-token-service.ts";
 import { renderMcpConsentPage } from "./mcp-consent-page.ts";
@@ -38,16 +40,15 @@ type RuntimeHandler = (request: Request, env: CloudflareEnv) => Promise<Response
 const accessScope = "mcp:access";
 /** The scopes the consent page shows and the approval grants, so the two cannot drift. */
 const grantedScopes = [accessScope, "offline_access"];
-const authorizePath = "/oauth/mcp/authorize";
 
 /** Add MCP OAuth at the Worker boundary without changing administrator or runtime-token auth. */
 export function createMcpOAuthHandler(origin: string, runtime: RuntimeHandler): McpOAuthHandler {
   const resource = `${origin}/mcp`;
   const options: OAuthProviderOptions<CloudflareEnv> = {
     apiRoute: "/mcp",
-    authorizeEndpoint: `${origin}${authorizePath}`,
-    tokenEndpoint: `${origin}/oauth/mcp/token`,
-    clientRegistrationEndpoint: `${origin}/oauth/mcp/register`,
+    authorizeEndpoint: `${origin}${mcpOAuthPaths.authorize}`,
+    tokenEndpoint: `${origin}${mcpOAuthPaths.token}`,
+    clientRegistrationEndpoint: `${origin}${mcpOAuthPaths.register}`,
     clientIdMetadataDocumentEnabled: true,
     scopesSupported: [accessScope, "offline_access"],
     requiredScopes: [accessScope],
@@ -83,7 +84,7 @@ export function createMcpOAuthHandler(origin: string, runtime: RuntimeHandler): 
     },
     defaultHandler: {
       async fetch(request: Request, env: CloudflareEnv): Promise<Response> {
-        if (new URL(request.url).pathname !== authorizePath) return runtime(request, env);
+        if (new URL(request.url).pathname !== mcpOAuthPaths.authorize) return runtime(request, env);
         if (!env.OOMOL_CONNECT_ADMIN_TOKEN?.trim() || !env.OOMOL_CONNECT_ENCRYPTION_KEY?.trim()) {
           return localError("Administrator authentication and encrypted storage are required.", 503);
         }
@@ -175,8 +176,8 @@ export function createMcpOAuthHandler(origin: string, runtime: RuntimeHandler): 
     async fetch(request, env, context) {
       // Also serve the origin-level discovery fallback used by older MCP clients.
       const url = new URL(request.url);
-      if (url.pathname === "/.well-known/oauth-protected-resource") {
-        url.pathname = "/.well-known/oauth-protected-resource/mcp";
+      if (url.pathname === mcpOAuthPaths.protectedResourceMetadata) {
+        url.pathname = `${mcpOAuthPaths.protectedResourceMetadata}/mcp`;
         request = new Request(url, request);
       }
       return provider.fetch(request, env, context);

@@ -31,6 +31,9 @@ Fly app names are globally unique. If you choose a different name, update the `a
 app = "my-open-connector"
 ```
 
+The server refuses to start without `OOMOL_CONNECT_ADMIN_TOKEN` and `OOMOL_CONNECT_ENCRYPTION_KEY`, so
+set the secrets below before the first deploy.
+
 ## Create Persistent Storage
 
 The Docker image stores runtime data in `/app/data`. Create a Fly volume with the same source name

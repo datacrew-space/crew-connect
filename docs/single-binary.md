@@ -1,5 +1,7 @@
 # Single Binary
 
+> This fork requires `OOMOL_CONNECT_ADMIN_TOKEN` and `OOMOL_CONNECT_ENCRYPTION_KEY`, a runtime token for `/v1` and `/mcp`, and does not serve the web console: see [startup requirements and disabled features](configuration.md#startup-requirements-and-disabled-features). Use the admin API where this page says console.
+
 OpenConnector can be compiled into one self-contained executable per platform with
 [Bun](https://bun.com/docs/bundler/executables). The binary embeds the runtime, the generated
 provider catalog, the database migrations, and the built web console, so it runs from any directory

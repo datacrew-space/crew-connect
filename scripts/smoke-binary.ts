@@ -1,7 +1,9 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ChildProcess } from "node:child_process";
 
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { access, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,13 +11,13 @@ import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 // Start a built single-file executable against a fresh data directory and check that its embedded catalog,
-// web console, migrations, provider executor chunks, lazily loaded MCP and docs modules, exit on a port conflict
+// migrations, provider executor chunks, lazily loaded MCP and docs modules, exit on a port conflict
 // and shutdown path work.
 //
 // Usage: `node scripts/smoke-binary.ts <path-to-binary>`. Set OOMOL_CONNECT_DATABASE_URL to run the PostgreSQL
 // mode and OOMOL_CONNECT_CATALOG_LAZY_SCHEMAS to a value the server reads as true (1, true, yes or on) to run the
 // lazy catalog mode, which also proves that the embedded catalog index was found and used at startup; every other
-// OOMOL_CONNECT_* variable is removed from the server's environment. Uses only Node built-ins so the smoke runners
+// OOMOL_CONNECT_* variable is removed from the server's environment, apart from the throwaway credentials set here. Uses only Node built-ins so the smoke runners
 // need no `npm ci`.
 
 interface ProcessExit {
@@ -34,6 +36,10 @@ const healthTimeoutMs = 60_000;
 const healthPollIntervalMs = 500;
 const requestTimeoutMs = 10_000;
 const shutdownTimeoutMs = 10_000;
+// Throwaway credentials for the server under test, generated per run.
+const adminToken = randomUUID();
+const runtimeToken = randomUUID();
+const encryptionKey = randomUUID();
 
 /** The server binary with its captured output and exit state. */
 class ServerProcess {
@@ -123,8 +129,7 @@ const server = new ServerProcess({ binaryPath, dataDir, port, databaseUrl });
 try {
   await waitForHealth(server, baseUrl);
   const readyAt = performance.now();
-  const indexHtml = await checkConsoleIndex(baseUrl);
-  await checkConsoleAssets(baseUrl, indexHtml);
+  await checkConsoleDisabled(baseUrl);
   await checkProviders(baseUrl);
   await checkActionSchema(baseUrl);
   if (lazyCatalogSchemas) {
@@ -180,6 +185,9 @@ function buildServerEnvironment(options: ServerProcessOptions): NodeJS.ProcessEn
   env.PORT = String(options.port);
   env.HOST = "127.0.0.1";
   env.OOMOL_CONNECT_DATA_DIR = options.dataDir;
+  env.OOMOL_CONNECT_ADMIN_TOKEN = adminToken;
+  env.OOMOL_CONNECT_RUNTIME_TOKEN = runtimeToken;
+  env.OOMOL_CONNECT_ENCRYPTION_KEY = encryptionKey;
   if (options.databaseUrl) {
     env.OOMOL_CONNECT_DATABASE_URL = options.databaseUrl;
   }
@@ -247,50 +255,10 @@ async function isHealthy(baseUrl: string): Promise<boolean> {
   }
 }
 
-async function checkConsoleIndex(baseUrl: string): Promise<string> {
+async function checkConsoleDisabled(baseUrl: string): Promise<void> {
   const response = await fetch(`${baseUrl}/`, { signal: AbortSignal.timeout(requestTimeoutMs) });
-  const body = await response.text();
-  assert(response.status === 200, `GET / returned ${response.status}`);
-  const contentType = response.headers.get("content-type") ?? "";
-  assert(contentType.startsWith("text/html"), `GET / content-type is ${contentType || "missing"}`);
-  assert(body.includes("<script"), "GET / body contains no <script tag");
-  return body;
-}
-
-/**
- * The SPA fallback answers any unknown console path with index.html, so GET / proves nothing about asset serving.
- * Fetching the hashed files index.html references proves the embedded static map, including its path separators.
- */
-async function checkConsoleAssets(baseUrl: string, indexHtml: string): Promise<void> {
-  const assetPaths = collectAssetPaths(indexHtml);
-  assert(assetPaths.length > 0, 'GET / references no src="/..." or href="/..." assets');
-  for (const assetPath of assetPaths) {
-    const response = await fetch(`${baseUrl}${assetPath}`, { signal: AbortSignal.timeout(requestTimeoutMs) });
-    const body = await response.arrayBuffer();
-    assert(response.status === 200, `GET ${assetPath} returned ${response.status}`);
-    const contentType = response.headers.get("content-type") ?? "";
-    assert(
-      !contentType.startsWith("text/html"),
-      `GET ${assetPath} was answered by the SPA fallback (content-type ${contentType || "missing"})`,
-    );
-    const contentLength = response.headers.get("content-length");
-    assert(
-      Number(contentLength) > 0 && Number(contentLength) === body.byteLength,
-      `GET ${assetPath} Content-Length ${contentLength ?? "missing"} does not match the ${body.byteLength}-byte body`,
-    );
-  }
-}
-
-/** Root-relative `src` and `href` values; protocol-relative `//host/...` URLs are not served by the binary. */
-function collectAssetPaths(html: string): string[] {
-  const paths = new Set<string>();
-  for (const match of html.matchAll(/\b(?:src|href)="(\/[^"]*)"/g)) {
-    if (!match[1].startsWith("//")) {
-      paths.add(match[1]);
-    }
-  }
-
-  return [...paths];
+  await response.text();
+  assert(response.status === 404, `GET / returned ${response.status}; the Web Console is disabled`);
 }
 
 async function checkProviders(baseUrl: string): Promise<void> {
@@ -366,7 +334,11 @@ async function checkProviderExecutor(baseUrl: string): Promise<void> {
 async function checkMcp(baseUrl: string): Promise<void> {
   const response = await fetch(`${baseUrl}/mcp`, {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    headers: {
+      ...bearer(runtimeToken),
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
     body: JSON.stringify({
       jsonrpc: "2.0",
       id: 1,
@@ -382,7 +354,10 @@ async function checkMcp(baseUrl: string): Promise<void> {
     `POST /mcp initialize body has no server info: ${body.slice(0, 300)}`,
   );
 
-  const toolsResponse = await fetch(`${baseUrl}/mcp/tools`, { signal: AbortSignal.timeout(requestTimeoutMs) });
+  const toolsResponse = await fetch(`${baseUrl}/mcp/tools`, {
+    headers: bearer(runtimeToken),
+    signal: AbortSignal.timeout(requestTimeoutMs),
+  });
   const toolsBody = await toolsResponse.text();
   assert(toolsResponse.status === 200, `GET /mcp/tools returned ${toolsResponse.status}: ${toolsBody.slice(0, 300)}`);
   const payload: unknown = JSON.parse(toolsBody);
@@ -401,7 +376,10 @@ async function checkMcp(baseUrl: string): Promise<void> {
 
 /** The Scalar API reference package is imported on the first /docs request; one page render proves that chunk. */
 async function checkDocs(baseUrl: string): Promise<void> {
-  const response = await fetch(`${baseUrl}/docs`, { signal: AbortSignal.timeout(requestTimeoutMs) });
+  const response = await fetch(`${baseUrl}/docs`, {
+    headers: bearer(adminToken),
+    signal: AbortSignal.timeout(requestTimeoutMs),
+  });
   const body = await response.text();
   assert(response.status === 200, `GET /docs returned ${response.status}: ${body.slice(0, 300)}`);
   const contentType = response.headers.get("content-type") ?? "";
@@ -409,10 +387,20 @@ async function checkDocs(baseUrl: string): Promise<void> {
   assert(body.includes("OOMOL Connect API Reference"), "GET /docs body does not contain the API reference title");
 }
 
+function bearer(token: string): Record<string, string> {
+  return { authorization: `Bearer ${token}` };
+}
+
 /** Return `data` of a `{ success: true, data }` envelope. */
 async function fetchEnvelopeData(baseUrl: string, path: string, init: RequestInit = {}): Promise<unknown> {
   const method = init.method ?? "GET";
-  const response = await fetch(`${baseUrl}${path}`, { ...init, signal: AbortSignal.timeout(requestTimeoutMs) });
+  const headers = new Headers(init.headers);
+  headers.set("authorization", `Bearer ${runtimeToken}`);
+  const response = await fetch(`${baseUrl}${path}`, {
+    ...init,
+    headers,
+    signal: AbortSignal.timeout(requestTimeoutMs),
+  });
   const body = await response.text();
   // The body excerpt is what makes a failed provider chunk import (a 500 internal_error envelope) diagnosable.
   assert(response.status === 200, `${method} ${path} returned ${response.status}: ${body.slice(0, 300)}`);

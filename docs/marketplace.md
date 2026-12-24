@@ -1,5 +1,7 @@
 # Connector Marketplace
 
+> Disabled in this fork: see [startup requirements and disabled features](configuration.md#startup-requirements-and-disabled-features).
+
 OOMOL Connect can expose managed provider actions as virtual connections. Configure one active Marketplace deployment from the local console or the admin API. The default discovery URL is:
 
 ```text

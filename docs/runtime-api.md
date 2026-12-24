@@ -6,16 +6,19 @@ of the README.
 
 ## Access Surfaces
 
-| Surface          | Endpoint                              | Use it for                                                                               |
-| ---------------- | ------------------------------------- | ---------------------------------------------------------------------------------------- |
-| MCP              | `POST /mcp`                           | Agent hosts that can call MCP tools.                                                     |
-| MCP metadata     | `GET /mcp/tools`                      | Preview the discovery-oriented MCP tool set.                                             |
-| HTTP runtime API | `/v1/*`                               | SDK-style clients, scripts, and direct Action execution.                                 |
-| OpenAPI          | `GET /openapi.json`                   | API importers, reference generation, and strongly scoped one-Action specs.               |
-| Action guide     | `GET /api/actions/:actionId/agent.md` | Agent-readable markdown guide for one Action.                                            |
-| Web Console      | `GET /`                               | Browser workflow for browsing providers, configuring credentials, and debugging Actions. |
+| Surface          | Endpoint                              | Use it for                                                                 |
+| ---------------- | ------------------------------------- | -------------------------------------------------------------------------- |
+| MCP              | `POST /mcp`                           | Agent hosts that can call MCP tools.                                       |
+| MCP metadata     | `GET /mcp/tools`                      | Preview the discovery-oriented MCP tool set.                               |
+| HTTP runtime API | `/v1/*`                               | SDK-style clients, scripts, and direct Action execution.                   |
+| OpenAPI          | `GET /openapi.json`                   | API importers, reference generation, and strongly scoped one-Action specs. |
+| Action guide     | `GET /api/actions/:actionId/agent.md` | Agent-readable markdown guide for one Action.                              |
 
-When runtime authentication is configured, `/v1/*` and `/mcp` callers should send a bootstrap token,
+The web console, Marketplace, SaaS OAuth, triggers and event verification are
+[disabled in this fork](configuration.md#startup-requirements-and-disabled-features); sections below that
+describe them do not apply.
+
+`/v1/*` and `/mcp` callers must send a bootstrap token,
 persistent runtime token, or JWT access token as:
 
 ```text
@@ -66,8 +69,7 @@ authentication coexists with existing runtime tokens and does not apply to admin
 [Configuration](configuration.md#jwt-access-tokens) for the resource-server scope and Node-only
 limitations.
 
-Admin endpoints under `/api/*`, `/docs`, and the Web Console use `OOMOL_CONNECT_ADMIN_TOKEN` when it
-is configured.
+Admin endpoints under `/api/*`, and `/docs` use `OOMOL_CONNECT_ADMIN_TOKEN`, which the server requires.
 
 ## Provider Triggers
 
@@ -379,10 +381,13 @@ Upload a temporary transit file for Actions that accept a file URL:
 
 ```bash
 curl -s -X POST http://localhost:3000/api/files \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -F "file=@./report.pdf"
 ```
 
-The response includes a `downloadUrl` under `/api/files/:fileId`. The Node runtime stores transit
+The response includes a `downloadUrl` under `/api/files/:fileId`. Downloading it needs a runtime or admin
+credential, so pass the `fileId` to actions with a transit-file input; a URL input that fetches `downloadUrl`
+without credentials is refused. The Node runtime stores transit
 files under `OOMOL_CONNECT_DATA_DIR/files` by default and can use a shared S3-compatible backend;
 see [configuration.md](configuration.md#s3-compatible-transit-files). Transit files are cleaned up
 by age.

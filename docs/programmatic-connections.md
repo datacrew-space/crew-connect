@@ -1,5 +1,7 @@
 # Programmatic connections
 
+> This fork requires `OOMOL_CONNECT_ADMIN_TOKEN` and `OOMOL_CONNECT_ENCRYPTION_KEY`, a runtime token for `/v1` and `/mcp`, and does not serve the web console: see [startup requirements and disabled features](configuration.md#startup-requirements-and-disabled-features). Use the admin API where this page says console.
+
 The `/v1/connections` and `/v1/connection-requests` endpoints provide personal connection
 management through the same HTTP paths and envelopes as OOMOL Hosted Connector. They support
 OAuth authorization, polling one authorization attempt, connection details, and synchronous

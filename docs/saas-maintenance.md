@@ -1,5 +1,7 @@
 # SaaS account cleanup and instance maintenance
 
+> Disabled in this fork: see [startup requirements and disabled features](configuration.md#startup-requirements-and-disabled-features).
+
 Online cleanup deletes ordinary SaaS accounts that a Connect instance created and no longer
 uses. Instance reset is an offline operation for creating an independent deployment from a
 database copy. It removes local SaaS references without contacting SaaS. Use these operations
