@@ -57,3 +57,7 @@ This project is a fork of oomol-lab/open-connector v1.9.4. These upstream files 
 - `src/server/storage/sqlite/runtime-store.test.ts`
 - `src/server/trigger-runtime.test.ts`
 - `wrangler.example.jsonc`
+- `docs/client-onboarding.md`
+- `docs/deployment-options/README.md`
+- `docs/sdk-cli.md`
+- `renovate.json`
