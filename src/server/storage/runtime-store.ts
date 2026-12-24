@@ -3,6 +3,7 @@ import type { ActionPolicyDecision } from "../../core/action-policy.ts";
 import type { CredentialProfile } from "../../core/types.ts";
 import type { OwnerId } from "../../owner.ts";
 
+/** How many recent runs are kept for each owner. One owner's runs never push out another's. */
 export const DEFAULT_RUN_LIMIT = 5_000;
 
 export type RunLogCaller = "http" | "mcp" | "web";

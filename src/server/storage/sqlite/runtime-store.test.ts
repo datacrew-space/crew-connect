@@ -1190,13 +1190,13 @@ async function expectDatabaseDirectoryNotToContain(databasePath: string, needle:
 describe("SQLite connection requests", () => {
   let database: SqliteRuntimeDatabase;
   beforeEach(() => {
-    database = new SqliteRuntimeDatabase(":memory:", { secretCodec: new AesGcmSecretCodec("saas-test") });
+    database = new SqliteRuntimeDatabase(":memory:", { secretCodec: new AesGcmSecretCodec("saas-test"), runLimit: 3 });
   });
   afterEach(() => {
     database.close();
   });
   connectionRequestStoreTests(() => database);
-  ownerSeparationTests(() => database);
+  ownerSeparationTests(() => database, 3);
   triggerStoreTests(() => database);
   saasProjectStoreTests(() => database);
 });

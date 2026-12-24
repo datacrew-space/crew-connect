@@ -674,10 +674,13 @@ function successResponse(data: unknown): RuntimeActionHttpResult {
 describe("D1 connection requests", () => {
   let database: D1RuntimeDatabase;
   beforeEach(() => {
-    database = new D1RuntimeDatabase(new SqliteD1Database(), { secretCodec: new AesGcmSecretCodec("saas-test") });
+    database = new D1RuntimeDatabase(new SqliteD1Database(), {
+      secretCodec: new AesGcmSecretCodec("saas-test"),
+      runLimit: 3,
+    });
   });
   connectionRequestStoreTests(() => database);
-  ownerSeparationTests(() => database);
+  ownerSeparationTests(() => database, 3);
   triggerStoreTests(() => database);
   saasProjectStoreTests(() => database);
 });

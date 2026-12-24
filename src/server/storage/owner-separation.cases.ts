@@ -26,9 +26,10 @@ function apiKey(key: string): Extract<ResolvedCredential, { authType: "api_key" 
 
 /**
  * What every backend of `RuntimeDatabase` must keep apart between two owners. It reaches the stores only through
- * their interfaces, so a new backend runs the same cases.
+ * their interfaces, so a new backend runs the same cases. `runLimit` is the run-log limit the database was opened
+ * with; keep it small.
  */
-export function ownerSeparationTests(getDatabase: () => RuntimeDatabase): void {
+export function ownerSeparationTests(getDatabase: () => RuntimeDatabase, runLimit: number): void {
   describe("owner separation", () => {
     const first = owner("owner-first");
     const second = owner("owner-second");
@@ -155,6 +156,35 @@ export function ownerSeparationTests(getDatabase: () => RuntimeDatabase): void {
       const page = await runs.list(first, { limit: 1 });
       expect(page.items.map((item) => item.id)).toEqual([mine.id]);
       expect(page.nextCursor).toBeUndefined();
+    });
+
+    it("applies run retention to each owner on its own", async () => {
+      const { runLogStore: runs } = getDatabase();
+      const run = (who: OwnerId, second: number): RunLog => ({
+        owner: who,
+        id: crypto.randomUUID(),
+        service: "example",
+        actionId: "example.echo",
+        caller: "http",
+        startedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString(),
+        completedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString(),
+        durationMs: 0,
+        ok: true,
+      });
+      // The second owner's runs are the oldest of all, so a limit shared between owners would drop them first.
+      const theirs = Array.from({ length: runLimit }, (_, index) => run(second, index));
+      const mine = Array.from({ length: runLimit + 1 }, (_, index) => run(first, runLimit + index));
+      for (const item of [...theirs, ...mine]) await runs.add(item);
+
+      const ids = async (who: OwnerId): Promise<string[]> => (await runs.list(who)).items.map((item) => item.id);
+      await expect(ids(second)).resolves.toEqual(theirs.map((item) => item.id).reverse());
+      await expect(ids(first)).resolves.toEqual(
+        mine
+          .slice(1)
+          .map((item) => item.id)
+          .reverse(),
+      );
+      await expect(runs.get(first, mine[0]!.id)).resolves.toBeUndefined();
     });
 
     it("keeps one idempotency key separate for each owner", async () => {

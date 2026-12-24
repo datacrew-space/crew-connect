@@ -317,7 +317,7 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
   });
 
   connectionRequestStoreTests(() => database);
-  ownerSeparationTests(() => database);
+  ownerSeparationTests(() => database, 5);
   triggerStoreTests(() => database);
 
   it("rotates the key for same-named connections of two owners without crossing them", async () => {
