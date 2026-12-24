@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { IConnectionStore } from "../connection-store.ts";
 import type { ProviderHttpAttempt } from "../core/provider-http-dispatch.ts";
 import type { ProviderDefinition, ProviderProxyExecutor } from "../core/types.ts";
@@ -174,6 +175,8 @@ beforeEach(async () => {
     }),
     publicOrigin: "https://connector.example",
     secretCodec: new PlainTextSecretCodec(),
+    // This fork disables these route groups; the upstream tests mount them explicitly.
+    mountDisabledRoutes: true,
     adminToken: "admin",
     runtimeToken: "environment-token",
     actionPolicy: new ActionPolicyService(),

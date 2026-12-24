@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ProviderDefinition } from "../../core/types.ts";
 import type { SaasConnectionRequest } from "../../saas/saas-client.ts";
 
@@ -135,6 +136,8 @@ async function setup(adminToken: string | undefined = "admin") {
     publicOrigin: "https://connect.example",
     configuredOrigin: "https://connect.example",
     secretCodec,
+    // This fork disables these route groups; the upstream tests mount them explicitly.
+    mountDisabledRoutes: true,
     adminToken,
     transitFiles: new TransitFileService({
       rootDir: ".tmp/saas-oauth-tests",

@@ -1,19 +1,18 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ConnectorRuntime, ConnectorTransitFileOptions } from "./connector-runtime.ts";
 import type { ServerType } from "@hono/node-server";
 
 import { serve } from "@hono/node-server";
-import { Hono } from "hono";
 import { setGlobalProxyFromEnv } from "node:http";
 import { join } from "node:path";
 import { defaultLazySchemaCacheFiles } from "../catalog-lazy-schemas.ts";
 import { parseActionPolicyList } from "../core/action-policy.ts";
 import { parseEgressTrustedHosts, parsePrivateNetworkAccessFlag } from "../core/request.ts";
-import { isConsoleShellRequest } from "./api/console-paths.ts";
 import { DEFAULT_OAUTH_CLOSE_DELAY_SECONDS, parseOAuthResultOrigins } from "./api/oauth-completion-page.ts";
-import { registerStaticRoutes } from "./api/static-routes.ts";
 import { createConnectorRuntime } from "./connector-runtime.ts";
 import { logger } from "./logger.ts";
 import { resolveServerAssets } from "./server-assets.ts";
+import { assertStartupSecrets } from "./startup-secrets.ts";
 import { createDirectoryMigrationSource } from "./storage/migration-source.ts";
 import { migratePostgresRuntimeDatabase, sqliteMigrationsNotice } from "./storage/node-runtime-database.ts";
 import { DEFAULT_RUN_LIMIT } from "./storage/runtime-store.ts";
@@ -67,6 +66,8 @@ try {
  * about 85 MB of them resident on Linux, and under Bun also turns a listen error into a hang instead of an exit.
  */
 async function main(): Promise<void> {
+  // Before anything is created: a refused start must leave no data directory, database or listener behind.
+  assertStartupSecrets(process.env);
   const assets = await resolveServerAssets();
   const runtime = await createConnectorRuntime({
     dataDir,
@@ -75,6 +76,7 @@ async function main(): Promise<void> {
     assets,
     encryptionKey: process.env.OOMOL_CONNECT_ENCRYPTION_KEY,
     adminToken: optionalEnv("OOMOL_CONNECT_ADMIN_TOKEN"),
+    requireRuntimeAuth: true,
     runtimeToken: optionalEnv("OOMOL_CONNECT_RUNTIME_TOKEN"),
     eventVerifyToken: optionalEnv("OOMOL_CONNECT_EVENT_VERIFY_TOKEN"),
     jwt: {
@@ -116,22 +118,10 @@ async function main(): Promise<void> {
   });
 
   try {
-    // The console is a host of the same request handler that embedded applications consume.
-    const app = new Hono();
-    app.use("*", async (context, next) => {
-      const response = await runtime.fetch(context.req.raw);
-      if (response.status === 404 && isConsoleShellRequest(context.req.path, context.req.method)) {
-        await response.body?.cancel();
-        await next();
-      } else {
-        context.res = response;
-      }
-    });
-    registerStaticRoutes(app, { root: assets.staticRoot, embedded: assets.embedded });
-
+    // The web console is disabled, so the listener serves the request handler alone and no static files.
     const server = serve(
       {
-        fetch: app.fetch,
+        fetch: (request: Request) => runtime.fetch(request),
         port,
         hostname,
       },
@@ -139,22 +129,6 @@ async function main(): Promise<void> {
         logger.info({ url: `http://${hostname}:${info.port}` }, "connect server listening");
         logger.info({ dataDir }, "runtime data directory");
         logger.info({ backend: databaseUrl ? "postgresql" : "sqlite" }, "runtime database ready");
-        if (!optionalEnv("OOMOL_CONNECT_ADMIN_TOKEN")) {
-          logger.warn("local admin authentication is disabled; set OOMOL_CONNECT_ADMIN_TOKEN to require bearer tokens");
-        }
-        if (!runtime.runtimeAuthConfigured) {
-          logger.warn(
-            "runtime API authentication is disabled; create a runtime token in the web console, set OOMOL_CONNECT_RUNTIME_TOKEN, or configure JWT authentication",
-          );
-        }
-        if (!process.env.OOMOL_CONNECT_ENCRYPTION_KEY) {
-          logger.warn(
-            "runtime data encryption is disabled; set OOMOL_CONNECT_ENCRYPTION_KEY to encrypt stored credentials, Marketplace API keys, OAuth client configuration, pending OAuth state, and completed idempotent action responses",
-          );
-        }
-        if (!assets.staticRoot) {
-          logger.warn("web console assets are not built; use http://localhost:5173 for local console development");
-        }
       },
     );
 

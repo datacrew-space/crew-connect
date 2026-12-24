@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CatalogStore } from "../catalog-store.ts";
 import type { ActionPolicyService } from "../core/action-policy.ts";
 import type { ProviderHttpDispatchOptions } from "../core/provider-http-dispatch.ts";
@@ -48,6 +49,8 @@ export interface ConnectAppOptions {
   verifyRuntimeJwt?: RuntimeJwtVerifier;
   actionPolicy?: ActionPolicyService;
   registerStaticRoutes?: (app: Hono) => void;
+  /** Serve routes classed `disabled` and the console fallback. No server entry point sets it. */
+  mountDisabledRoutes?: boolean;
   logger?: RuntimeLogger;
   computeRuntimeAuthConfigured?: boolean;
   compressApiResponses?: boolean;
@@ -181,6 +184,7 @@ export async function createConnectApp(options: ConnectAppOptions): Promise<Conn
       runtimeTokens,
       runtimePolicyStore: options.runtimeDatabase.runtimePolicyStore,
       registerStaticRoutes: options.registerStaticRoutes,
+      mountDisabledRoutes: options.mountDisabledRoutes,
       eventVerifyToken: options.eventVerifyToken,
       auth: {
         adminToken: options.adminToken,

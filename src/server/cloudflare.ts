@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CatalogStore } from "../catalog-store.ts";
 import type { AssetsBinding, KVNamespaceBinding, R2BucketBinding } from "./cloudflare/cloudflare-bindings.ts";
 import type { CloudflareEnv } from "./cloudflare/cloudflare-env.ts";
@@ -12,7 +13,6 @@ import { parseEgressTrustedHosts, parsePrivateNetworkAccessFlag } from "../core/
 import { ProviderLoader } from "../providers/provider-loader.ts";
 import { executorModules } from "../providers/registry.cloudflare.generated.ts";
 import { SaasCleanupService } from "../saas/saas-cleanup-service.ts";
-import { isConsoleShellPath } from "./api/console-paths.ts";
 import { DEFAULT_OAUTH_CLOSE_DELAY_SECONDS, parseOAuthResultOrigins } from "./api/oauth-completion-page.ts";
 import { loadCatalogFromAssets } from "./cloudflare/catalog-assets.ts";
 import { readNonNegativeInteger, readPositiveInteger, resolvePublicOrigin } from "./cloudflare/cloudflare-env.ts";
@@ -21,6 +21,7 @@ import { preloadOptionalServerModules } from "./connect-server.ts";
 import { KVTransitFileService } from "./files/kv-transit-files.ts";
 import { R2TransitFileService } from "./files/r2-transit-files.ts";
 import { createWorkerSecretCodec } from "./secrets/worker-secret-codec.ts";
+import { assertStartupSecrets, MissingStartupSecretError } from "./startup-secrets.ts";
 import { D1RuntimeDatabase } from "./storage/d1/runtime-store.ts";
 import { DEFAULT_RUN_LIMIT } from "./storage/runtime-store.ts";
 
@@ -36,6 +37,7 @@ const mcpOAuthCache = new PromiseCache<McpOAuthHandler>();
 
 export default {
   async scheduled(_event: unknown, env: CloudflareEnv, ctx: CloudflareExecutionContext): Promise<void> {
+    assertStartupSecrets(env);
     const database = new D1RuntimeDatabase(env.DB, {
       secretCodec: await createSecretCodec(env.OOMOL_CONNECT_ENCRYPTION_KEY),
     });
@@ -59,15 +61,17 @@ export default {
     ctx.waitUntil(Promise.all([cleanup.run(), triggerCleanup()]).then(() => undefined));
   },
   async fetch(request: Request, env: CloudflareEnv, ctx: CloudflareExecutionContext): Promise<Response> {
+    // A Worker has no process to stop, so every request is refused before an application is built.
+    try {
+      assertStartupSecrets(env);
+    } catch (error) {
+      if (!(error instanceof MissingStartupSecretError)) throw error;
+      workerLogger.error({}, error.message);
+      return new Response(error.message, { status: 503 });
+    }
     if (env.OAUTH_KV) {
-      if (
-        !env.OOMOL_CONNECT_ORIGIN?.trim() ||
-        !env.OOMOL_CONNECT_ADMIN_TOKEN?.trim() ||
-        !env.OOMOL_CONNECT_ENCRYPTION_KEY?.trim()
-      ) {
-        return new Response("MCP OAuth requires a configured origin, administrator token, and encryption key.", {
-          status: 503,
-        });
+      if (!env.OOMOL_CONNECT_ORIGIN?.trim()) {
+        return new Response("MCP OAuth requires a configured origin.", { status: 503 });
       }
       const origin = env.OOMOL_CONNECT_ORIGIN.trim().replace(/\/+$/, "");
       const oauth = await mcpOAuthCache.get(origin, async () => {
@@ -83,12 +87,8 @@ export default {
 async function fetchRuntime(request: Request, env: CloudflareEnv): Promise<Response> {
   const publicOrigin = resolvePublicOrigin(request, env);
   const { app } = await appCache.get(createCacheKey(env, publicOrigin), () => createCloudflareApp(env, publicOrigin));
-  const response = await app.fetch(request, env);
-  if (response.status === 404 && env.ASSETS && shouldServeAsset(request)) {
-    return env.ASSETS.fetch(request);
-  }
-
-  return response;
+  // The web console is disabled: the assets binding only supplies the catalog and is never served from here.
+  return await app.fetch(request, env);
 }
 
 async function createCloudflareApp(env: CloudflareEnv, publicOrigin: string): Promise<ConnectApp> {
@@ -134,7 +134,7 @@ async function createCloudflareApp(env: CloudflareEnv, publicOrigin: string): Pr
     adminToken: env.OOMOL_CONNECT_ADMIN_TOKEN,
     runtimeToken: env.OOMOL_CONNECT_RUNTIME_TOKEN,
     eventVerifyToken: env.OOMOL_CONNECT_EVENT_VERIFY_TOKEN,
-    requireRuntimeAuth: Boolean(env.OAUTH_KV),
+    requireRuntimeAuth: true,
     actionPolicy: new ActionPolicyService({
       allowedActions: parseActionPolicyList(env.OOMOL_CONNECT_ALLOWED_ACTIONS),
       blockedActions: parseActionPolicyList(env.OOMOL_CONNECT_BLOCKED_ACTIONS),
@@ -204,7 +204,6 @@ function createCacheKey(env: CloudflareEnv, publicOrigin: string): string {
     adminToken: env.OOMOL_CONNECT_ADMIN_TOKEN ?? "",
     runtimeToken: env.OOMOL_CONNECT_RUNTIME_TOKEN ?? "",
     eventVerifyToken: env.OOMOL_CONNECT_EVENT_VERIFY_TOKEN ?? "",
-    requireRuntimeAuth: Boolean(env.OAUTH_KV),
     encryptionKey: env.OOMOL_CONNECT_ENCRYPTION_KEY ?? "",
     allowedActions: env.OOMOL_CONNECT_ALLOWED_ACTIONS ?? "",
     blockedActions: env.OOMOL_CONNECT_BLOCKED_ACTIONS ?? "",
@@ -219,9 +218,4 @@ function createCacheKey(env: CloudflareEnv, publicOrigin: string): string {
     runLimit: env.OOMOL_CONNECT_RUN_LIMIT ?? "",
     oauthCloseDelaySeconds: env.OOMOL_CONNECT_OAUTH_CLOSE_DELAY_SECONDS ?? "",
   });
-}
-
-function shouldServeAsset(request: Request): boolean {
-  const { pathname } = new URL(request.url);
-  return !pathname.startsWith("/catalog") && isConsoleShellPath(pathname);
 }

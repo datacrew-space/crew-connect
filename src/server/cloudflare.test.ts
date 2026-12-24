@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type {
   AssetsBinding,
   D1DatabaseBinding,
@@ -75,6 +76,30 @@ describe("cloudflare worker", () => {
     },
   );
 
+  it.each([
+    ["OOMOL_CONNECT_ADMIN_TOKEN", undefined],
+    ["OOMOL_CONNECT_ADMIN_TOKEN", "  "],
+    ["OOMOL_CONNECT_ENCRYPTION_KEY", undefined],
+    ["OOMOL_CONNECT_ENCRYPTION_KEY", ""],
+  ])("refuses requests and cron runs when %s is %j", async (variable, value) => {
+    const env: CloudflareEnv = {
+      ...createEnv(),
+      OOMOL_CONNECT_ADMIN_TOKEN: "admin-token",
+      OOMOL_CONNECT_ENCRYPTION_KEY: "test-encryption-key",
+      [variable]: value,
+    };
+
+    const response = await worker.fetch(
+      new Request("https://fail-closed.example.com/health"),
+      env,
+      createExecutionContext(),
+    );
+
+    expect(response.status).toBe(503);
+    expect(await response.text()).toContain(variable);
+    await expect(worker.scheduled(undefined, env, createExecutionContext())).rejects.toThrow(variable);
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -96,12 +121,8 @@ describe("cloudflare worker", () => {
         return fallback.fetch(request);
       },
     };
-    const env: CloudflareEnv = {
-      DB: new EmptyMarketplaceD1Database(),
-      TRANSIT_FILES: new UnusedR2Bucket(),
-      ASSETS: assets,
-    };
-    const request = (): Request => new Request("https://catalog-retry.example.com/api/auth/session");
+    const env: CloudflareEnv = { ...createEnv(), ASSETS: assets };
+    const request = (): Request => new Request("https://catalog-retry.example.com/health");
     const failures = await Promise.allSettled([
       isolatedWorker.fetch(request(), env, createExecutionContext()),
       isolatedWorker.fetch(request(), env, createExecutionContext()),
@@ -122,19 +143,25 @@ describe("cloudflare worker", () => {
     expect(indexAttempts).toBe(2);
   });
 
-  it("rejects SaaS configuration when the origin comes only from the request URL", async () => {
-    const env = { ...createEnv(), OOMOL_CONNECT_ENCRYPTION_KEY: "saas-origin-test" };
+  it("does not serve the disabled SaaS configuration", async () => {
     const response = await worker.fetch(
       new Request("https://untrusted-request.example/api/oauth/managed-project", {
         method: "PUT",
-        headers: { "content-type": "application/json" },
+        headers: { ...adminHeaders, "content-type": "application/json" },
         body: JSON.stringify({ baseUrl: "https://saas.example", projectApiKey: "project-secret" }),
       }),
-      env,
+      createEnv(),
       createExecutionContext(),
     );
-    expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ error: { code: "oauth_source_configuration_error" } });
+    expect(response.status).toBe(404);
+  });
+
+  it("does not serve console assets", async () => {
+    const env: CloudflareEnv = { ...createEnv(), ASSETS: memoryAssets({ ...chunkedCatalog(), "/": "console" }) };
+
+    const response = await worker.fetch(new Request("https://console.example.com/"), env, createExecutionContext());
+
+    expect(response.status).toBe(404);
   });
 
   it("writes connection logs to console", async () => {
@@ -142,7 +169,7 @@ describe("cloudflare worker", () => {
     const response = await worker.fetch(
       new Request("https://connect.example.com/api/connections/example", {
         method: "PUT",
-        headers: { "content-type": "application/json" },
+        headers: { ...adminHeaders, "content-type": "application/json" },
         body: JSON.stringify({
           authType: "no_auth",
           connectionName: "work",
@@ -177,19 +204,17 @@ describe("cloudflare worker", () => {
 
   it("leaves dashboard JSON uncompressed for edge compression", async () => {
     const response = await worker.fetch(
-      new Request("https://compression.example.com/api/auth/session", {
-        headers: { "accept-encoding": "gzip" },
+      new Request("https://compression.example.com/api/connections", {
+        headers: { ...adminHeaders, "accept-encoding": "gzip" },
       }),
-      createEnv(),
+      // Listing connections reads the database, so this one needs real tables.
+      { ...createEnv(), DB: new SqliteD1Database() },
       createExecutionContext(),
     );
 
     expect(response.status).toBe(200);
     expect(response.headers.get("content-encoding")).toBeNull();
-    await expect(response.json()).resolves.toEqual({
-      adminAuthConfigured: false,
-      authenticated: true,
-    });
+    await expect(response.json()).resolves.toMatchObject([{ id: "example:default" }]);
   });
 
   it("selects the KV backend and round-trips a file when TRANSIT_FILES_BACKEND is kv", async () => {
@@ -200,13 +225,15 @@ describe("cloudflare worker", () => {
       DB: new EmptyMarketplaceD1Database(),
       TRANSIT_FILES: namespace,
       TRANSIT_FILES_BACKEND: "kv",
+      ...secrets,
+      OOMOL_CONNECT_RUNTIME_TOKEN: "runtime-token",
       ASSETS: memoryAssets(chunkedCatalog()),
     };
 
     const form = new FormData();
     form.set("file", new File(["kv-payload"], "note.txt", { type: "text/plain" }));
     const uploadResponse = await worker.fetch(
-      new Request(`${origin}/api/files`, { method: "POST", body: form }),
+      new Request(`${origin}/api/files`, { method: "POST", headers: adminHeaders, body: form }),
       env,
       createExecutionContext(),
     );
@@ -219,7 +246,7 @@ describe("cloudflare worker", () => {
     expect(namespace.entry(`transit/${upload.fileId}`)?.expirationTtl).toBe(86_400);
 
     const getResponse = await worker.fetch(
-      new Request(`${origin}/api/files/${upload.fileId}`),
+      new Request(`${origin}/api/files/${upload.fileId}`, { headers: { authorization: "Bearer runtime-token" } }),
       env,
       createExecutionContext(),
     );
@@ -235,13 +262,15 @@ describe("cloudflare worker", () => {
       DB: new EmptyMarketplaceD1Database(),
       TRANSIT_FILES: bucket,
       // TRANSIT_FILES_BACKEND intentionally omitted -> must fall back to R2.
+      ...secrets,
+      OOMOL_CONNECT_RUNTIME_TOKEN: "runtime-token",
       ASSETS: memoryAssets(chunkedCatalog()),
     };
 
     const form = new FormData();
     form.set("file", new File(["r2-payload"], "note.txt", { type: "text/plain" }));
     const uploadResponse = await worker.fetch(
-      new Request(`${origin}/api/files`, { method: "POST", body: form }),
+      new Request(`${origin}/api/files`, { method: "POST", headers: adminHeaders, body: form }),
       env,
       createExecutionContext(),
     );
@@ -254,7 +283,7 @@ describe("cloudflare worker", () => {
     expect(bucket.stored(`transit/${upload.fileId}`)?.httpMetadata?.contentType).toBe("text/plain");
 
     const getResponse = await worker.fetch(
-      new Request(`${origin}/api/files/${upload.fileId}`),
+      new Request(`${origin}/api/files/${upload.fileId}`, { headers: { authorization: "Bearer runtime-token" } }),
       env,
       createExecutionContext(),
     );
@@ -263,11 +292,15 @@ describe("cloudflare worker", () => {
   });
 });
 
+const secrets = { OOMOL_CONNECT_ADMIN_TOKEN: "admin-token", OOMOL_CONNECT_ENCRYPTION_KEY: "test-encryption-key" };
+const adminHeaders = { authorization: "Bearer admin-token" };
+
 function createEnv(): CloudflareEnv {
   return {
     DB: new EmptyMarketplaceD1Database(),
     TRANSIT_FILES: new UnusedR2Bucket(),
     ASSETS: memoryAssets(chunkedCatalog()),
+    ...secrets,
   };
 }
 
@@ -470,7 +503,12 @@ it("processes scheduled cleanup without an HTTP request, public origin or asset 
   try {
     await worker.scheduled(
       {},
-      { DB: binding, TRANSIT_FILES: new UnusedR2Bucket(), OOMOL_CONNECT_ENCRYPTION_KEY: "scheduled-key" },
+      {
+        DB: binding,
+        TRANSIT_FILES: new UnusedR2Bucket(),
+        OOMOL_CONNECT_ENCRYPTION_KEY: "scheduled-key",
+        OOMOL_CONNECT_ADMIN_TOKEN: "admin",
+      },
       {
         waitUntil(promise) {
           pending.push(promise);

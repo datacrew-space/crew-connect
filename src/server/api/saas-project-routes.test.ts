@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ProviderDefinition } from "../../core/types.ts";
 
 import { afterEach, expect, it, vi } from "vitest";
@@ -62,6 +63,8 @@ async function setup(configuredOrigin?: string) {
     publicOrigin: "https://connect.example",
     configuredOrigin,
     secretCodec,
+    // This fork disables these route groups; the upstream tests mount them explicitly.
+    mountDisabledRoutes: true,
     adminToken: "admin",
     runtimeToken: "runtime",
     transitFiles: new TransitFileService({
