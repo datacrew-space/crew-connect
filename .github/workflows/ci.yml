@@ -38,7 +38,8 @@ jobs:
   node:
     needs: runner
     runs-on: ${{ fromJSON(needs.runner.outputs.runs-on) }}
-    timeout-minutes: 15
+    # Waiting for one of cubby's job-cap slots counts against this limit, so it allows for a queue.
+    timeout-minutes: 45
     permissions:
       contents: read
     defaults:
@@ -70,7 +71,8 @@ jobs:
       - node
     if: always()
     runs-on: ${{ fromJSON(needs.runner.outputs.runs-on || '"ubuntu-latest"') }}
-    timeout-minutes: 5
+    # Waiting for one of cubby's job-cap slots counts against this limit, so it allows for a queue.
+    timeout-minutes: 30
     steps:
       # No hand-kept list: this reads every job in `needs`, so a job you add there is gated automatically.
       # The gate fails when a needed job failed or was cancelled; a job skipped on purpose does not fail it.
