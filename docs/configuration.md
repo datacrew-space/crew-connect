@@ -84,15 +84,15 @@ or PostgreSQL database, while
 Cloudflare Workers store them in D1. Persistent tokens have independent Action rules, provider
 proxy grants, and optional connection grants. A new token has no proxy access until its
 `allowedProxies` includes a provider service or `*`; those grants can only narrow the deployment
-and runtime proxy policy. `allowedConnections` is omitted or `[]` for unrestricted connection
-access and is not a deployment setting: there is no `OOMOL_CONNECT_ALLOWED_CONNECTIONS` variable.
+and runtime proxy policy. `allowedConnections` is omitted or `[]` to grant every connection of the
+token's [owner](runtime-api.md#connection-owners) and is not a deployment setting: there is no `OOMOL_CONNECT_ALLOWED_CONNECTIONS` variable.
 A non-empty list grants exact stable, opaque IDs returned by the connection APIs. Include the
 default connection's ID if unnamed HTTP, MCP, or proxy requests should succeed. Virtual `no_auth`
 connections do not require a grant. Create requests may omit the field; updates must send
 `allowedConnections` so a PUT cannot drop an existing restriction.
 `OOMOL_CONNECT_RUNTIME_TOKEN` remains available for bootstrap scripts and backward compatibility.
-The bootstrap token has no [connection owner](runtime-api.md#connection-owners), so it reads the catalog only:
-connections, actions, the proxy and MCP tools answer `403 connection_owner_required`.
+The bootstrap token has no [connection owner](runtime-api.md#connection-owners), so it lists providers and actions only:
+action search, connections, actions, the proxy and MCP tools answer `403 connection_owner_required`.
 
 ## Runtime database
 

@@ -30,7 +30,7 @@ connection grants. Their `allowedProxies` list is empty by default, so a persist
 `/v1/proxy/:service` until a provider service or `*` is explicitly granted.
 
 `allowedConnections` belongs only to stored tokens, not to deployment or Runtime policy. Omit the
-field on create, or send `[]`, for unrestricted connection access. Updates must send the field so a
+field on create, or send `[]`, to grant every connection of the token's owner. Updates must send the field so a
 PUT cannot drop an existing restriction. A non-empty list grants exact stable, opaque IDs returned
 by the connection APIs. Omitting `connectionName` on HTTP, MCP, or proxy requests selects the
 target provider's default connection, whose ID must be granted. Denied requests fail before
@@ -89,7 +89,7 @@ Which owner a request acts for:
   changes connections, sign-ins or run records, runs an action, or creates a runtime token. A missing or malformed
   value answers `400 invalid_input`. There is no "all owners" value.
 - The static `OOMOL_CONNECT_RUNTIME_TOKEN`, JWT access tokens and the MCP OAuth legacy token have no owner. They
-  can read the catalog, but requests for connections, actions, the proxy or MCP tools answer
+  can list providers and actions, but action search and requests for connections, actions, the proxy or MCP tools answer
   `403 connection_owner_required`, whatever headers they send.
 - With no authentication configured, the caller counts as the administrator and sends the header.
 
@@ -365,9 +365,9 @@ curl -s -X POST http://localhost:3000/v1/actions/github.get_current_user \
 ```
 
 The runtime trims leading and trailing whitespace from the key. The remaining value must be
-non-empty and no longer than 255 UTF-8 bytes; invalid values return `400 invalid_input`. The key
-namespace is runtime-wide rather than scoped to a bearer token, caller, or connection, so callers
-should use sufficiently unique values.
+non-empty and no longer than 255 UTF-8 bytes; invalid values return `400 invalid_input`. Each
+[owner](#connection-owners) has its own key namespace. Within one owner it is not scoped to a bearer token,
+caller, or connection, so callers should use sufficiently unique values.
 
 When this header is present, the Action input must not exceed an object/array nesting depth of 100
 levels. Deeper inputs return `400 invalid_input` before the Action is dispatched.
@@ -386,8 +386,6 @@ A duplicate received while the original request is running returns
 `409 idempotency_request_in_progress`. The same response is returned when execution may have
 produced a provider-side effect but the runtime cannot confirm or persist the final response. The
 runtime does not automatically dispatch the Action again in either case.
-
-Keys are separate for each [owner](#connection-owners): the same key used for two owners is two requests.
 
 Idempotency provides durable duplicate suppression and response replay, but it does not guarantee
 exactly-once execution by the provider. This behavior applies to the HTTP Action endpoint; MCP

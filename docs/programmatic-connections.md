@@ -37,7 +37,7 @@ session act as that same identity. It does not require Hosted Team headers. Host
 apply their own user and Team management permissions.
 
 `GET /v1/apps` remains execution discovery and applies execution access policies.
-`GET /v1/connections` returns the administrator's stored connections, including connections
+`GET /v1/connections` returns the stored connections of the named owner, including connections
 hidden from execution discovery. It excludes virtual no-auth and Marketplace entries.
 
 ## Discover setup requirements

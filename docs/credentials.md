@@ -399,8 +399,8 @@ selected runtime database.
 Runtime clients should send `Authorization: Bearer oct_...`. Persistent tokens configure Action
 rules, provider proxy grants, and optional connection grants independently. Their `allowedProxies`
 list is empty by default, which denies `/v1/proxy/:service`; add a provider service or `*` only when
-that client needs proxy access. Omit `allowedConnections` or send `[]` on create for unrestricted
-connection access. Updates must send the field so a PUT cannot drop an existing restriction. A
+that client needs proxy access. Omit `allowedConnections` or send `[]` on create to grant every connection
+of the token's owner. Updates must send the field so a PUT cannot drop an existing restriction. A
 non-empty list is an exact allowlist of stable, opaque IDs returned by the connection APIs; unnamed
 requests select the provider's default connection and are denied unless its ID is listed. Virtual
 `no_auth` connections do not require a grant. HTTP, MCP, and proxy callers receive
