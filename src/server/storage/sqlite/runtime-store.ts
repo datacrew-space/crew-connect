@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { TokenPolicy } from "../../../core/action-policy.ts";
 import type { RuntimeLogger } from "../../../core/types.ts";
 import type {
@@ -6,6 +7,7 @@ import type {
   StoredMarketplaceConfig,
 } from "../../../marketplace/marketplace-service.ts";
 import type { IOAuthClientConfigStore, OAuthClientConfig } from "../../../oauth/oauth-client-config-service.ts";
+import type { OwnerId } from "../../../owner.ts";
 import type { ISecretCodec } from "../../secrets/secret-codec-core.ts";
 import type { RequestTransaction } from "../connection-request-store.ts";
 import type {
@@ -62,8 +64,7 @@ interface SetServiceJsonInput extends SecretJsonInput {
 }
 
 interface RotatedConnectionSecret {
-  service: string;
-  connectionName: string;
+  id: string;
   value: string;
 }
 
@@ -73,6 +74,7 @@ interface RotatedServiceSecret {
 }
 
 interface RotatedIdempotencySecret {
+  owner: string;
   keyHash: string;
   value: string;
 }
@@ -351,7 +353,7 @@ export class SqliteRuntimeTokenStore implements IRuntimeTokenStore {
         insert into runtime_tokens (
           ${runtimeTokenColumns}
         )
-        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
       )
       .run(
@@ -365,6 +367,7 @@ export class SqliteRuntimeTokenStore implements IRuntimeTokenStore {
         JSON.stringify(record.allowedTriggers ?? []),
         record.createdAt,
         record.lastUsedAt ?? null,
+        record.owner,
       );
   }
 
@@ -465,13 +468,13 @@ export class SqliteIdempotencyStore implements IIdempotencyStore {
         .prepare(
           `
           insert into idempotency_records (
-            key_hash, claim_id, request_hash, state, response_value, created_at, expires_at
+            owner, key_hash, claim_id, request_hash, state, response_value, created_at, expires_at
           )
-          values (?, ?, ?, 'in_progress', null, ?, ?)
-          on conflict(key_hash) do nothing
+          values (?, ?, ?, ?, 'in_progress', null, ?, ?)
+          on conflict(owner, key_hash) do nothing
         `,
         )
-        .run(input.keyHash, input.claimId, input.requestHash, input.now, input.expiresAt);
+        .run(input.owner, input.keyHash, input.claimId, input.requestHash, input.now, input.expiresAt);
 
       if (inserted.changes > 0) {
         return { kind: "acquired" } as const;
@@ -482,10 +485,10 @@ export class SqliteIdempotencyStore implements IIdempotencyStore {
           `
           select request_hash, state, response_value
           from idempotency_records
-          where key_hash = ?
+          where owner = ? and key_hash = ?
         `,
         )
-        .get(input.keyHash);
+        .get(input.owner, input.keyHash);
       if (!row) {
         throw new Error("Idempotency record disappeared while claiming it.");
       }
@@ -520,10 +523,11 @@ export class SqliteIdempotencyStore implements IIdempotencyStore {
         where key_hash = ?
           and claim_id = ?
           and request_hash = ?
+          and owner = ?
           and state = 'in_progress'
       `,
       )
-      .run(responseValue, input.expiresAt, input.keyHash, input.claimId, input.requestHash);
+      .run(responseValue, input.expiresAt, input.keyHash, input.claimId, input.requestHash, input.owner);
     return result.changes > 0;
   }
 }
@@ -559,13 +563,16 @@ export class SqliteRunLogStore implements IRunLogStore {
     }
   }
 
-  async get(id: string): Promise<RunLog | undefined> {
-    const row = this.database.prepare("select service, value from runs where id = ?").get(id);
+  async get(owner: OwnerId, id: string): Promise<RunLog | undefined> {
+    const row = this.database
+      .prepare("select service, owner, value from runs where owner = ? and id = ?")
+      .get(owner, id);
     return row ? readRunLogRow(row) : undefined;
   }
 
-  async list(input: RunLogListInput = {}): Promise<RunLogPage> {
+  async list(owner: OwnerId, input: RunLogListInput = {}): Promise<RunLogPage> {
     return listRunLogs(
+      owner,
       input,
       this.limit,
       () => "?",
@@ -578,8 +585,8 @@ function insertRun(database: DatabaseSync, run: RunLog): void {
   database
     .prepare(
       `
-      insert into runs (id, service, action_id, caller, started_at, completed_at, ok, value)
-      values (?, ?, ?, ?, ?, ?, ?, ?)
+      insert into runs (owner, id, service, action_id, caller, started_at, completed_at, ok, value)
+      values (?, ?, ?, ?, ?, ?, ?, ?, ?)
       on conflict(id) do update set
         service = excluded.service,
         action_id = excluded.action_id,
@@ -591,6 +598,7 @@ function insertRun(database: DatabaseSync, run: RunLog): void {
     `,
     )
     .run(
+      run.owner,
       run.id,
       run.service,
       run.actionId,
@@ -664,20 +672,19 @@ async function readRotatedConnectionSecrets(
   currentCodec: ISecretCodec,
   nextCodec: ISecretCodec,
 ): Promise<RotatedConnectionSecret[]> {
-  const rows = database.prepare("select service, connection_name, value from connections").all();
+  const rows = database.prepare("select id, value from connections").all();
   return await Promise.all(
     rows.map(async (row) => ({
-      service: readString(row, "service"),
-      connectionName: readString(row, "connection_name"),
+      id: readString(row, "id"),
       value: await nextCodec.encode(await currentCodec.decode(readString(row, "value"))),
     })),
   );
 }
 
 function writeRotatedConnectionSecrets(database: DatabaseSync, connections: RotatedConnectionSecret[]): void {
-  const statement = database.prepare("update connections set value = ? where service = ? and connection_name = ?");
+  const statement = database.prepare("update connections set value = ? where id = ?");
   for (const connection of connections) {
-    statement.run(connection.value, connection.service, connection.connectionName);
+    statement.run(connection.value, connection.id);
   }
 }
 
@@ -734,10 +741,11 @@ async function readRotatedIdempotencySecrets(
   nextCodec: ISecretCodec,
 ): Promise<RotatedIdempotencySecret[]> {
   const rows = database
-    .prepare("select key_hash, response_value from idempotency_records where response_value is not null")
+    .prepare("select owner, key_hash, response_value from idempotency_records where response_value is not null")
     .all();
   return await Promise.all(
     rows.map(async (row) => ({
+      owner: readString(row, "owner"),
       keyHash: readString(row, "key_hash"),
       value: await nextCodec.encode(await currentCodec.decode(readString(row, "response_value"))),
     })),
@@ -745,9 +753,11 @@ async function readRotatedIdempotencySecrets(
 }
 
 function writeRotatedIdempotencySecrets(database: DatabaseSync, responses: RotatedIdempotencySecret[]): void {
-  const statement = database.prepare("update idempotency_records set response_value = ? where key_hash = ?");
+  const statement = database.prepare(
+    "update idempotency_records set response_value = ? where owner = ? and key_hash = ?",
+  );
   for (const response of responses) {
-    statement.run(response.value, response.keyHash);
+    statement.run(response.value, response.owner, response.keyHash);
   }
 }
 

@@ -1,15 +1,18 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CredentialValidators, ProviderDefinition } from "../../core/types.ts";
 import type { ProviderOAuthRuntime } from "../../oauth/oauth-token.ts";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCatalogStore } from "../../catalog-store.ts";
 import { requestAuthorizationCodeToken } from "../../oauth/oauth-token.ts";
+import { migratedOwnerId } from "../../owner.ts";
 import { provider as githubProvider } from "../../providers/github/definition.ts";
 import { ProviderLoader } from "../../providers/provider-loader.ts";
 import { provider as slackProvider } from "../../providers/slack/definition.ts";
 import { slackCredentialValidators } from "../../providers/slack/runtime.ts";
 import { createConnectApp } from "../connect-app.ts";
 import { TransitFileService } from "../files/transit-files.ts";
+import { actingForOwner } from "../owner-test-client.ts";
 import { PlainTextSecretCodec } from "../secrets/secret-codec-core.ts";
 import { SqliteRuntimeDatabase } from "../storage/sqlite/runtime-store.ts";
 
@@ -56,7 +59,7 @@ async function setup(
     extra: {},
     secretExtra: {},
   });
-  const { app } = await createConnectApp({
+  const { app: serverApp } = await createConnectApp({
     catalog: createCatalogStore([definition]),
     runtimeDatabase: database,
     providerLoader: new ProviderLoader({
@@ -80,6 +83,7 @@ async function setup(
     secretCodec: new PlainTextSecretCodec(),
     ...auth,
   });
+  const app = actingForOwner(serverApp);
   const call = async (path: string, body?: unknown, token = auth.adminToken) =>
     app.request(path, {
       method: body === undefined ? "GET" : "POST",
@@ -140,7 +144,7 @@ describe("shared personal connection API", () => {
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     const result = (await response.json()).data;
     expect(result).toMatchObject({ status: "connected", errorCode: null, appId: expect.any(String) });
-    expect((await database.connectionStore.list())[0].id).toBe(result.appId);
+    expect((await database.connectionStore.list(migratedOwnerId))[0].id).toBe(result.appId);
     const detail = (await (await call(`/v1/connections/by-id/${result.appId}`)).json()).data;
     expect(detail).toMatchObject({ id: result.appId, status: "active", authType: "oauth2" });
     expect(JSON.stringify(detail)).not.toContain("access-secret");
@@ -191,7 +195,9 @@ describe("shared personal connection API", () => {
       ).json()
     ).data;
     expect(replaced).toMatchObject({ id: first.id, comment: null });
-    expect((await database.connectionStore.list()).find((item) => item.id === first.id)?.credential).toMatchObject({
+    expect(
+      (await database.connectionStore.list(migratedOwnerId)).find((item) => item.id === first.id)?.credential,
+    ).toMatchObject({
       apiKey: "replacement",
     });
     expect((await call("/v1/connections/by-id/missing/connect/api-key", { apiKey: "x" })).status).toBe(404);
@@ -218,11 +224,11 @@ describe("shared personal connection API", () => {
     const { call, start, database } = await setup();
     const first = await start();
     await call(`/oauth/callback?state=${first.stateHandle}&code=first`);
-    const original = (await database.connectionStore.list())[0];
+    const original = (await database.connectionStore.list(migratedOwnerId))[0];
     const reconnect = (await (await call(`/v1/connections/by-id/${original.id}/connect`, {})).json()).data;
-    await database.connectionStore.delete(original.service, original.connectionName);
+    await database.connectionStore.delete(migratedOwnerId, original.service, original.connectionName);
     expect((await call(`/oauth/callback?state=${reconnect.stateHandle}&code=second`)).status).toBe(400);
-    expect(await database.connectionStore.list()).toEqual([]);
+    expect(await database.connectionStore.list(migratedOwnerId)).toEqual([]);
     expect((await (await call(`/v1/connection-requests/${reconnect.connectionRequestId}`)).json()).data.status).toBe(
       "failed",
     );
@@ -336,7 +342,7 @@ it("does not save credentials when a callback is cancelled during token exchange
   abort.abort();
   release.resolve();
   await callback;
-  expect(await database.connectionStore.list()).toEqual([]);
+  expect(await database.connectionStore.list(migratedOwnerId)).toEqual([]);
   expect((await (await call(`/v1/connection-requests/${request.connectionRequestId}`)).json()).data.status).toBe(
     "failed",
   );
@@ -369,13 +375,13 @@ it("preserves existing credentials when provider validation rejects a replacemen
   });
   const original = (await (await call("/v1/connections/example/connect/api-key", { apiKey: "valid" })).json()).data;
   expect((await call(`/v1/connections/by-id/${original.id}/connect/api-key`, { apiKey: "bad" })).status).toBe(400);
-  expect((await database.connectionStore.list())[0].credential).toMatchObject({ apiKey: "valid" });
+  expect((await database.connectionStore.list(migratedOwnerId))[0].credential).toMatchObject({ apiKey: "valid" });
   const request = (await (await call("/v1/connections/example/connect", {})).json()).data;
   await call(`/oauth/callback?state=${request.stateHandle}&code=code`);
   expect((await (await call(`/v1/connection-requests/${request.connectionRequestId}`)).json()).data.status).toBe(
     "failed",
   );
-  expect(await database.connectionStore.list()).toHaveLength(1);
+  expect(await database.connectionStore.list(migratedOwnerId)).toHaveLength(1);
 });
 
 it("does not overwrite credentials when a synchronous replacement loses a validation race", async () => {
@@ -397,7 +403,7 @@ it("does not overwrite credentials when a synchronous replacement loses a valida
   const conflict = await pending;
   expect(conflict.status).toBe(409);
   expect((await conflict.json()).errorCode).toBe("request_key_conflict");
-  expect((await database.connectionStore.list())[0].credential).toMatchObject({ apiKey: "winner" });
+  expect((await database.connectionStore.list(migratedOwnerId))[0].credential).toMatchObject({ apiKey: "winner" });
 });
 
 it("connects Slack using granted scopes from the nested user token response", async () => {

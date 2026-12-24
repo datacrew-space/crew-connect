@@ -1,4 +1,6 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { OAuthConnectionRequestInput, OAuthConnectionRequestStart } from "../oauth/oauth-flow-service.ts";
+import type { OwnerId } from "../owner.ts";
 import type {
   ConnectionRequest,
   ConnectionRequestStore,
@@ -59,6 +61,8 @@ export class SaasOAuthService {
     const id = crypto.randomUUID();
     const completion = new URL("/oauth/saas/complete", this.options.projects.requireOrigin());
     completion.searchParams.set("request", id);
+    // The completion page sends this back so the administrator synchronizes the right owner's request.
+    completion.searchParams.set("owner", input.owner);
     const pending = {
       connectionRequestId: id,
       connectionId: input.target?.id ?? crypto.randomUUID(),
@@ -119,7 +123,7 @@ export class SaasOAuthService {
     }
   }
 
-  async sync(id: string, owner: string, signal?: AbortSignal): Promise<ConnectionRequest | undefined> {
+  async sync(id: string, owner: OwnerId, signal?: AbortSignal): Promise<ConnectionRequest | undefined> {
     signal?.throwIfAborted();
     const key = `${owner}\0${id}`;
     let promise = this.syncing.get(key);
@@ -147,7 +151,7 @@ export class SaasOAuthService {
     return this.options.requests.get(id, owner);
   }
 
-  async syncForBrowser(id: string, owner: string, signal?: AbortSignal): Promise<SaasSyncResult | undefined> {
+  async syncForBrowser(id: string, owner: OwnerId, signal?: AbortSignal): Promise<SaasSyncResult | undefined> {
     const request = await this.sync(id, owner, signal);
     if (!request) return undefined;
     const uri = await this.options.requests.getSaasReturnUri(id, owner);
@@ -163,7 +167,7 @@ export class SaasOAuthService {
     return { request, returnUri };
   }
 
-  private async advance(id: string, owner: string): Promise<void> {
+  private async advance(id: string, owner: OwnerId): Promise<void> {
     const signal = AbortSignal.timeout(30_000);
     signal.throwIfAborted();
     const lease = await this.options.requests.claimSaas(id, owner);

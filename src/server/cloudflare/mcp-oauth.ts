@@ -11,6 +11,7 @@ import OAuthProvider, {
 } from "@cloudflare/workers-oauth-provider";
 import { timingSafeEqual } from "node:crypto";
 import { readBoundedResponseBytes } from "../../core/request.ts";
+import { parseOwnerId } from "../../owner.ts";
 import { mcpOAuthPaths } from "../api/route-classes.ts";
 import { D1RuntimeDatabase } from "../storage/d1/runtime-store.ts";
 import { RuntimeTokenService } from "../storage/runtime-token-service.ts";
@@ -131,10 +132,13 @@ export function createMcpOAuthHandler(origin: string, runtime: RuntimeHandler): 
           if (!sameToken(form.get("admin_token") ?? "", env.OOMOL_CONNECT_ADMIN_TOKEN.trim())) {
             return localError("Invalid administrator token. Go back and try again.", 401);
           }
+          // Checked before the consent handle is spent, so a mistyped id does not end the authorization.
+          const owner = parseOwnerId(form.get("owner"));
+          if (owner === undefined) return localError("Invalid owner id. Go back and try again.", 400);
           const approved = await oauth.approveConsent(request, handle, { scope: [...grantedScopes] });
           const client = await oauth.describeConsent(approved.request);
           const tokens = runtimeTokens(env);
-          const backing = await tokens.createToken(`MCP OAuth • ${client.clientName.slice(0, 120)}`, {
+          const backing = await tokens.createToken(owner, `MCP OAuth • ${client.clientName.slice(0, 120)}`, {
             allowedActions: ["*"],
             blockedActions: [],
             allowedProxies: [],

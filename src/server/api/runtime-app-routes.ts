@@ -1,9 +1,11 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ConnectionService, ConnectionSummary } from "../../connection-service.ts";
 import type { ActionPolicySnapshot } from "../../core/action-policy.ts";
 import type { Context } from "hono";
 
 import { Hono } from "hono";
 import { ConnectionError } from "../../connection-error.ts";
+import { readRequestOwner } from "./request-owner.ts";
 import {
   mapConnectionErrorStatus,
   serializeRuntimeConnectedApp,
@@ -27,6 +29,7 @@ export function createRuntimeAppRoutes({ connections, getPolicySnapshot }: Runti
   const app = new Hono();
 
   app.get("/apps", async (context) => {
+    const owner = readRequestOwner(context);
     let policy: ActionPolicySnapshot;
     try {
       policy = await getPolicySnapshot(context);
@@ -39,11 +42,12 @@ export function createRuntimeAppRoutes({ connections, getPolicySnapshot }: Runti
     }
     return writeRuntimeSuccess(
       context,
-      filterAllowedConnections(policy, await connections.listConnections()).map(serializeRuntimeConnectedApp),
+      filterAllowedConnections(policy, await connections.listConnections(owner)).map(serializeRuntimeConnectedApp),
     );
   });
 
   app.get("/apps/authenticated", async (context) => {
+    const owner = readRequestOwner(context);
     const services = context.req.queries("service") ?? [];
     let policy: ActionPolicySnapshot;
     try {
@@ -56,7 +60,7 @@ export function createRuntimeAppRoutes({ connections, getPolicySnapshot }: Runti
       });
     }
     const authenticated = new Set(
-      filterAllowedConnections(policy, await connections.listConnections())
+      filterAllowedConnections(policy, await connections.listConnections(owner))
         .filter((connection) => connection.configured && connection.authType !== "no_auth")
         .map((connection) => connection.service),
     );
@@ -67,6 +71,7 @@ export function createRuntimeAppRoutes({ connections, getPolicySnapshot }: Runti
   });
 
   app.get("/apps/services/:service", async (context) => {
+    const owner = readRequestOwner(context);
     const service = context.req.param("service");
     let policy: ActionPolicySnapshot;
     try {
@@ -82,7 +87,7 @@ export function createRuntimeAppRoutes({ connections, getPolicySnapshot }: Runti
     try {
       return writeRuntimeSuccess(
         context,
-        filterAllowedConnections(policy, await connections.listConnectionsByService(service)).map(
+        filterAllowedConnections(policy, await connections.listConnectionsByService(owner, service)).map(
           serializeRuntimeConnectedApp,
         ),
       );

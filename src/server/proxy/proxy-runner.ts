@@ -1,9 +1,11 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CatalogStore } from "../../catalog-store.ts";
 import type { ConnectionService } from "../../connection-service.ts";
 import type { ActionPolicySnapshot } from "../../core/action-policy.ts";
 import type { ExecutionFailureKind } from "../../core/execution-error.ts";
 import type { RuntimeExecutionOptions } from "../../core/runtime-execution.ts";
 import type { RuntimeLogger, ProxyRequestInput, ProxyResponse } from "../../core/types.ts";
+import type { OwnerId } from "../../owner.ts";
 import type { IProviderLoader } from "../../providers/provider-loader.ts";
 import type { SaasExecutionService } from "../../saas/saas-execution-service.ts";
 
@@ -28,6 +30,7 @@ export interface ProxyRunnerOptions extends RuntimeExecutionOptions {
 }
 
 export interface RunProxyInput {
+  owner: OwnerId;
   service: string;
   input: unknown;
   connectionName?: string;
@@ -112,6 +115,7 @@ export class ProxyRunner {
     try {
       const target = await resolveExecutionTarget({
         connections: this.options.connections,
+        owner: input.owner,
         service: provider.service,
         connectionName: input.connectionName,
         connectionId: input.connectionId,

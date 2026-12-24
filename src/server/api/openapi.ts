@@ -1,7 +1,9 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ActionDefinition, JsonSchema } from "../../core/types.ts";
 
 import { z } from "zod";
 import { jsonSchema } from "../../core/json-schema.ts";
+import { ownerIdMaxLength, ownerIdPattern } from "../../owner.ts";
 import { triggerOperationSchema } from "../../triggers/request.ts";
 import {
   actionInputMaxDepth,
@@ -10,6 +12,7 @@ import {
 } from "../actions/action-idempotency.ts";
 import { oauthConnectionInput, apiKeyConnectionInput, customConnectionInput } from "./connection-input.ts";
 import { policyRequestMaxBytes, policyRuleListMaxItems, policyRuleMaxBytes } from "./policy-input.ts";
+import { ownerHeader } from "./request-owner.ts";
 
 /**
  * Minimal OpenAPI document shape returned by the local runtime.
@@ -127,7 +130,7 @@ const saasExecutionDescription =
   "SaaS connections execute remotely after local policy and input validation, using the selected account without local credentials or fallback. SaaS execution POSTs have a 300-second budget and a 64 MiB decoded JSON envelope limit. Responses retain the local executionId and add remoteExecutionId when available. Cancellation or a failed response does not guarantee that remote side effects were undone. ";
 
 const actionIdempotencyDescription =
-  `Requests with the same Idempotency-Key, action, input, effective connection, and stored runtime token identity replay the original HTTP status and body of completed successes and failures during the ${idempotencyRetentionHours}-hour replay window. ` +
+  `Requests with the same Idempotency-Key, action, input, effective connection, and stored runtime token identity, for the same owner, replay the original HTTP status and body of completed successes and failures during the ${idempotencyRetentionHours}-hour replay window. ` +
   "Requests that are still in progress, or whose outcome is uncertain, are not automatically dispatched again. " +
   "Duplicate suppression does not guarantee exactly-once execution by the provider.";
 
@@ -183,7 +186,7 @@ const idempotencyKeyParameter = {
   in: "header",
   required: false,
   schema: { type: "string", minLength: 1 },
-  description: `Optional runtime-wide key for deduplicating retries of the same action request. Leading and trailing whitespace is trimmed; the remaining value must be non-empty and must not exceed ${idempotencyKeyMaxBytes} UTF-8 bytes. Reuse a key only for retries with the same action, input, effective connection, and stored runtime token. When this header is present, the action input must not exceed an object/array nesting depth of ${actionInputMaxDepth} levels.`,
+  description: `Optional key, separate for each owner, for deduplicating retries of the same action request. Leading and trailing whitespace is trimmed; the remaining value must be non-empty and must not exceed ${idempotencyKeyMaxBytes} UTF-8 bytes. Reuse a key only for retries with the same action, input, effective connection, and stored runtime token. When this header is present, the action input must not exceed an object/array nesting depth of ${actionInputMaxDepth} levels.`,
 };
 
 const idempotencyConflictDescription =
@@ -225,6 +228,60 @@ const runtimeConnectionProperties: Record<string, JsonSchema> = {
  * generic run creation route. Pass `action` to embed one concrete action schema for
  * tool importers that need a small strongly typed OpenAPI document.
  */
+/**
+ * Operations that read or change one owner's records. Stored runtime tokens carry their owner; every other
+ * credential has to be an administrator naming one in the header.
+ */
+const ownerOperations: [path: string, method: string][] = [
+  ["/v1/actions/search", "get"],
+  ["/v1/actions/{actionId}", "post"],
+  ["/v1/proxy/{service}", "post"],
+  ["/v1/apps", "get"],
+  ["/v1/apps/authenticated", "get"],
+  ["/v1/apps/services/{service}", "get"],
+  ["/mcp", "post"],
+  ["/v1/connections", "get"],
+  ["/v1/connections/by-id/{appId}", "get"],
+  ["/v1/connection-requests/{connectionRequestId}", "get"],
+  ["/v1/connections/{service}/connect", "post"],
+  ["/v1/connections/{service}/connect/api-key", "post"],
+  ["/v1/connections/{service}/connect/custom-credential", "post"],
+  ["/v1/connections/by-id/{appId}/connect", "post"],
+  ["/v1/connections/by-id/{appId}/connect/api-key", "post"],
+  ["/v1/connections/by-id/{appId}/connect/custom-credential", "post"],
+  ["/v1/providers/microsoft_teams_bot/events/verify", "post"],
+  ["/v1/providers/{service}/triggers/{triggerId}/execute", "post"],
+  ["/api/actions/search", "get"],
+  ["/api/actions/{actionId}/agent.md", "get"],
+  ["/api/runs", "get"],
+  ["/api/runs/{id}", "get"],
+  ["/api/connections", "get"],
+  ["/api/connections/{service}", "put"],
+  ["/api/connections/{service}", "delete"],
+  ["/api/oauth/authorizations", "post"],
+  ["/api/runtime-tokens", "post"],
+  ["/api/trigger-subscriptions", "get"],
+  ["/api/trigger-subscriptions/{id}/cancel", "post"],
+  ["/api/trigger-subscriptions/{id}/abandon", "post"],
+];
+
+const ownerParameter = {
+  name: ownerHeader,
+  in: "header",
+  required: false,
+  schema: { type: "string", pattern: ownerIdPattern.source, maxLength: ownerIdMaxLength },
+  description:
+    "The one owner this request acts for: an opaque permanent owner id. Required from an administrator (400 invalid_input when missing or malformed). Ignored for a stored runtime token, which acts for the owner it was created for. JWT and static runtime tokens have no owner and are refused with 403 connection_owner_required, whatever this header says.",
+};
+
+function addOwnerParameter(paths: Record<string, unknown>): void {
+  for (const [path, method] of ownerOperations) {
+    const item = paths[path] as Record<string, { parameters?: unknown[] }> | undefined;
+    const operation = item?.[method];
+    if (operation) item[method] = { ...operation, parameters: [...(operation.parameters ?? []), ownerParameter] };
+  }
+}
+
 export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): OpenApiDocument {
   const concreteAction = options.action;
   const runPath = createRunPath();
@@ -569,6 +626,8 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
     }),
   };
 
+  addOwnerParameter(paths);
+
   return {
     openapi: "3.1.0",
     info: {
@@ -842,6 +901,7 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
         RuntimeTokenSummary: jsonSchema.object(
           {
             id: jsonSchema.string({ description: "Runtime token identifier." }),
+            owner: jsonSchema.string({ description: "The one owner the token acts for, set at creation." }),
             name: jsonSchema.string({ description: "User-facing token label." }),
             allowedActions: policyRuleArraySchema("Action allow rules applied to this stored runtime token."),
             blockedActions: policyRuleArraySchema("Action block rules applied to this stored runtime token."),
@@ -860,6 +920,7 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
           {
             required: [
               "id",
+              "owner",
               "name",
               "allowedActions",
               "blockedActions",
@@ -976,6 +1037,7 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
         RunLog: jsonSchema.object(
           {
             id: jsonSchema.string({ description: "Run identifier." }),
+            owner: jsonSchema.string({ description: "Owner the run belongs to." }),
             service: jsonSchema.string({ description: "Provider service that owns the executed action." }),
             actionId: jsonSchema.string({ description: "Executed action id." }),
             caller: jsonSchema.string({
@@ -1001,7 +1063,7 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
             errorMessage: jsonSchema.string({ description: "Error message when the run failed." }),
           },
           {
-            required: ["id", "service", "actionId", "caller", "startedAt", "completedAt", "durationMs", "ok"],
+            required: ["id", "owner", "service", "actionId", "caller", "startedAt", "completedAt", "durationMs", "ok"],
             description: "Recent action run entry.",
           },
         ),

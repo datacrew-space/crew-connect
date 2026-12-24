@@ -40,6 +40,17 @@ export function hasAdminBearer(context: Context): boolean {
   return adminBearerRequests.has(context.req.raw);
 }
 
+const adminRequests = new WeakSet<Request>();
+
+/**
+ * Whether this request holds administrator authority, which lets it name the owner it acts for.
+ * That is the admin credential where one is configured. Without one, it is any caller of an admin
+ * route, and any caller at all while no runtime credential is enforced either.
+ */
+export function isAdminRequest(context: Context): boolean {
+  return adminRequests.has(context.req.raw);
+}
+
 const runtimeGrants = new WeakMap<Request, RuntimeGrant>();
 
 export function readRuntimeGrant(context: Context): RuntimeGrant | undefined {
@@ -57,7 +68,8 @@ export function createLocalAuthMiddleware(options: LocalAuthOptions): Middleware
     !options.resolveRuntimeToken &&
     !options.verifyRuntimeJwt
   ) {
-    return async (_context, next) => {
+    return async (context, next) => {
+      adminRequests.add(context.req.raw);
       await next();
     };
   }
@@ -84,6 +96,7 @@ export function createLocalAuthMiddleware(options: LocalAuthOptions): Middleware
     }
     if (adminToken && matchesConfiguredToken(context, adminToken)) adminBearerRequests.add(context.req.raw);
     if (await hasValidToken(context, options, scope)) {
+      if (await isAdminCaller(context, options, scope)) adminRequests.add(context.req.raw);
       if (scope === "admin") {
         await installAdminCookieForBearer(context, options);
       }
@@ -99,6 +112,7 @@ export function createLocalAuthMiddleware(options: LocalAuthOptions): Middleware
       normalizeToken(options.adminToken) &&
       (await hasValidToken(context, options, "admin"))
     ) {
+      adminRequests.add(context.req.raw);
       await installAdminCookieForBearer(context, options);
       await next();
       return;
@@ -206,6 +220,14 @@ async function hasValidToken(context: Context, options: LocalAuthOptions, scope:
   }
 
   return scope === "runtime" ? await hasValidRuntimeToken(context, options) : false;
+}
+
+async function isAdminCaller(context: Context, options: LocalAuthOptions, scope: AuthScope): Promise<boolean> {
+  const adminToken = normalizeToken(options.adminToken);
+  if (adminToken) return await hasRequestToken(context, adminToken);
+  if (scope === "admin") return true;
+  if (normalizeToken(options.runtimeToken) || options.requireRuntimeAuth || options.verifyRuntimeJwt) return false;
+  return !(options.hasRuntimeTokens ? await options.hasRuntimeTokens() : options.resolveRuntimeToken !== undefined);
 }
 
 async function hasRequestToken(context: Context, token: string): Promise<boolean> {

@@ -1,6 +1,8 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { StoredConnection, StoredSaasConnection } from "../../connection-store.ts";
 import type { ResolvedCredential } from "../../core/types.ts";
 import type { OAuthAuthorizationState } from "../../oauth/oauth-flow-service.ts";
+import type { OwnerId } from "../../owner.ts";
 import type { ISecretCodec } from "../secrets/secret-codec-core.ts";
 import type { RuntimeRow } from "./runtime-sql.ts";
 
@@ -22,7 +24,6 @@ export interface ConnectionRequest {
 export interface PendingConnectionRequest extends OAuthAuthorizationState {
   connectionName: string;
   connectionRequestId: string;
-  owner: string;
   expiresAt: string;
   returnUri?: string;
   target?: Pick<StoredConnection, "id" | "revision">;
@@ -36,7 +37,7 @@ export interface RequestStatement {
 export interface PendingSaasRequest {
   connectionRequestId: string;
   connectionId: string;
-  owner: string;
+  owner: OwnerId;
   service: string;
   connectionName: string;
   managedProjectId: string;
@@ -81,10 +82,15 @@ export class ConnectionRequestStore {
   async create(pending: PendingConnectionRequest): Promise<void> {
     const now = Date.parse(pending.createdAt);
     const value = await this.secretCodec.encode(JSON.stringify(pending));
-    const fence = retirementMatches(pending.service, pending.connectionName, pending.retirementGeneration);
+    const fence = retirementMatches(
+      pending.owner,
+      pending.service,
+      pending.connectionName,
+      pending.retirementGeneration,
+    );
     await this.transaction([
-      initializeRetirement(pending.service, pending.connectionName, pending.retirementGeneration),
-      lockRetirement(pending.service, pending.connectionName, pending.retirementGeneration),
+      initializeRetirement(pending.owner, pending.service, pending.connectionName, pending.retirementGeneration),
+      lockRetirement(pending.owner, pending.service, pending.connectionName, pending.retirementGeneration),
       ...this.retireRequests(pending.owner, pending.service, now, fence),
       {
         sql: `insert into connection_requests (id, owner, service, state, phase, status, value, expires_at, created_at, updated_at, connection_name)
@@ -105,7 +111,7 @@ export class ConnectionRequestStore {
     ]);
   }
 
-  async get(id: string, owner: string): Promise<ConnectionRequest | undefined> {
+  async get(id: string, owner: OwnerId): Promise<ConnectionRequest | undefined> {
     const now = Date.now();
     const [[row]] = await this.transaction([
       {
@@ -166,12 +172,17 @@ export class ConnectionRequestStore {
         : null;
     signal?.throwIfAborted();
     const now = new Date();
-    const fence = retirementMatches(pending.service, pending.connectionName, pending.retirementGeneration);
+    const fence = retirementMatches(
+      pending.owner,
+      pending.service,
+      pending.connectionName,
+      pending.retirementGeneration,
+    );
     const active = `exists (select 1 from connection_requests where kind = 'local' and id = ? and phase = 'processing') and ${fence.sql}`;
     const write: RequestStatement = pending.target
       ? {
           sql: `update connections set value = ?, revision = ?, updated_at = ?, source = 'local',
-            managed_project_id = null, provider_config_id = null, external_user_id = null, remote_account_id = null, local_request_id = null, provider_account_id = ? where id = ? and revision = ? and ${active}
+            managed_project_id = null, provider_config_id = null, external_user_id = null, remote_account_id = null, local_request_id = null, provider_account_id = ? where id = ? and owner = ? and revision = ? and ${active}
             and (not exists (select 1 from trigger_subscriptions where connection_id = connections.id and mode <> 'resource-set' and status in ('active', 'deleting'))
               or (provider_account_id is not null and provider_account_id = ?)) returning id`,
           values: [
@@ -180,6 +191,7 @@ export class ConnectionRequestStore {
             now.toISOString(),
             accountId,
             id,
+            pending.owner,
             pending.target.revision,
             pending.connectionRequestId,
             ...fence.values,
@@ -187,9 +199,10 @@ export class ConnectionRequestStore {
           ],
         }
       : {
-          sql: `insert into connections (id, revision, service, connection_name, value, updated_at, provider_account_id)
-        select ?, ?, ?, ?, ?, ?, ? where ${active} returning id`,
+          sql: `insert into connections (owner, id, revision, service, connection_name, value, updated_at, provider_account_id)
+        select ?, ?, ?, ?, ?, ?, ?, ? where ${active} returning id`,
           values: [
+            pending.owner,
             id,
             revision,
             pending.service,
@@ -202,7 +215,7 @@ export class ConnectionRequestStore {
           ],
         };
     const results = await this.transaction([
-      lockRetirement(pending.service, pending.connectionName, pending.retirementGeneration),
+      lockRetirement(pending.owner, pending.service, pending.connectionName, pending.retirementGeneration),
       { sql: "update connections set revision = revision where id = ?", values: [id] },
       queueSaasConnections(`id = ? and revision = ? and ${active}`, [
         id,
@@ -221,7 +234,7 @@ export class ConnectionRequestStore {
   }
 
   private retireRequests(
-    owner: string,
+    owner: OwnerId,
     service: string,
     now: number,
     fence: RequestStatement = { sql: "1 = 1", values: [] },
@@ -287,7 +300,7 @@ export class ConnectionRequestStore {
     return { pending, leaseId, phase: "creating", remoteRequestId: null, pollAttempts: 0 };
   }
 
-  async claimSaas(id: string, owner: string, now: number = Date.now()): Promise<SaasRequestLease | undefined> {
+  async claimSaas(id: string, owner: OwnerId, now: number = Date.now()): Promise<SaasRequestLease | undefined> {
     const leaseId = crypto.randomUUID();
     const [[row]] = await this.transaction([
       {
@@ -374,7 +387,7 @@ export class ConnectionRequestStore {
     return rows.length > 0;
   }
 
-  async getSaasReturnUri(id: string, owner: string): Promise<string | undefined> {
+  async getSaasReturnUri(id: string, owner: OwnerId): Promise<string | undefined> {
     const [[row]] = await this.transaction([
       {
         sql: "select return_uri from connection_requests where id = ? and owner = ? and kind = 'saas' and phase = 'completed' and expires_at > ?",
@@ -384,7 +397,7 @@ export class ConnectionRequestStore {
     return row?.return_uri ? this.secretCodec.decode(row.return_uri as string) : undefined;
   }
 
-  async cancelSaas(id: string, owner: string): Promise<void> {
+  async cancelSaas(id: string, owner: OwnerId): Promise<void> {
     await this.transaction([
       queueSaasRequests("id = ? and owner = ?", [id, owner]),
       {
@@ -418,8 +431,10 @@ export class ConnectionRequestStore {
     const activeValues = [pending.connectionRequestId, lease.leaseId, now, new Date(now - 86_400_000).toISOString()];
     const target = pending.target
       ? "exists (select 1 from connections where id = ? and revision = ? and not exists (select 1 from trigger_subscriptions where connection_id = connections.id and mode <> 'resource-set' and status in ('active', 'deleting')))"
-      : "not exists (select 1 from connections where service = ? and connection_name = ?)";
-    const targetValues = pending.target ? [id, pending.target.revision] : [pending.service, pending.connectionName];
+      : "not exists (select 1 from connections where owner = ? and service = ? and connection_name = ?)";
+    const targetValues = pending.target
+      ? [id, pending.target.revision]
+      : [pending.owner, pending.service, pending.connectionName];
     const results = await this.transaction([
       { sql: "update connections set revision = revision where id = ?", values: [id] },
       queueSaasConnections(
@@ -428,8 +443,8 @@ export class ConnectionRequestStore {
       ),
       {
         sql: `insert into connections
-          (id, revision, service, connection_name, value, updated_at, source, managed_project_id, provider_config_id, external_user_id, remote_account_id, local_request_id)
-          select ?, ?, service, ?, candidate_value, ?, 'saas', managed_project_id, provider_config_id, external_user_id, remote_account_id, id
+          (owner, id, revision, service, connection_name, value, updated_at, source, managed_project_id, provider_config_id, external_user_id, remote_account_id, local_request_id)
+          select owner, ?, ?, service, ?, candidate_value, ?, 'saas', managed_project_id, provider_config_id, external_user_id, remote_account_id, id
           from connection_requests where ${active} and ${target}
           on conflict (id) do update set revision = excluded.revision, value = excluded.value, updated_at = excluded.updated_at,
             source = excluded.source, managed_project_id = excluded.managed_project_id, provider_config_id = excluded.provider_config_id,

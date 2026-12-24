@@ -1,5 +1,7 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { IConnectionStore, StoredConnection, StoredLocalConnection } from "../../connection-store.ts";
 import type { ResolvedCredential } from "../../core/types.ts";
+import type { OwnerId } from "../../owner.ts";
 import type { ISecretCodec } from "../secrets/secret-codec-core.ts";
 import type { RequestTransaction } from "./connection-request-store.ts";
 import type { RuntimeRow } from "./runtime-sql.ts";
@@ -21,6 +23,7 @@ export class SqlConnectionStore implements IConnectionStore {
   private async read(row: RuntimeRow): Promise<StoredConnection> {
     if (row.source === "saas") return readSaasConnection(row, this.codec);
     return {
+      owner: row.owner as OwnerId,
       id: row.id as string,
       revision: row.revision as string,
       service: row.service as string,
@@ -29,50 +32,57 @@ export class SqlConnectionStore implements IConnectionStore {
     };
   }
 
-  async get(service: string, connectionName: string): Promise<StoredConnection | undefined> {
+  async get(owner: OwnerId, service: string, connectionName: string): Promise<StoredConnection | undefined> {
     const [[row]] = await this.transaction([
       {
-        sql: "select * from connections where service = ? and connection_name = ?",
-        values: [service, connectionName],
+        sql: "select * from connections where owner = ? and service = ? and connection_name = ?",
+        values: [owner, service, connectionName],
       },
     ]);
     return row ? this.read(row) : undefined;
   }
 
-  async list(): Promise<StoredConnection[]> {
+  async list(owner: OwnerId): Promise<StoredConnection[]> {
     const [rows] = await this.transaction([
-      { sql: "select * from connections order by service, connection_name", values: [] },
+      { sql: "select * from connections where owner = ? order by service, connection_name", values: [owner] },
     ]);
     return Promise.all(rows.map((row) => this.read(row)));
   }
 
-  async getRetirementGeneration(service: string, connectionName: string): Promise<string> {
+  async getRetirementGeneration(owner: OwnerId, service: string, connectionName: string): Promise<string> {
     const [, [row]] = await this.transaction([
-      initializeRetirement(service, connectionName, crypto.randomUUID()),
+      initializeRetirement(owner, service, connectionName, crypto.randomUUID()),
       {
-        sql: "select generation from connection_retirements where service = ? and connection_name = ?",
-        values: [service, connectionName],
+        sql: "select generation from connection_retirements where owner = ? and service = ? and connection_name = ?",
+        values: [owner, service, connectionName],
       },
     ]);
     return row.generation as string;
   }
 
-  async set(service: string, connectionName: string, credential: ResolvedCredential): Promise<StoredLocalConnection> {
-    const stored = await this.writeCredential(service, connectionName, credential);
+  async set(
+    owner: OwnerId,
+    service: string,
+    connectionName: string,
+    credential: ResolvedCredential,
+  ): Promise<StoredLocalConnection> {
+    const stored = await this.writeCredential(owner, service, connectionName, credential);
     if (!stored) throw new Error("Connection upsert did not return the stored row.");
     return stored;
   }
 
   async setIfCurrentGeneration(
+    owner: OwnerId,
     service: string,
     connectionName: string,
     credential: ResolvedCredential,
     retirementGeneration: string,
   ): Promise<StoredLocalConnection | undefined> {
-    return this.writeCredential(service, connectionName, credential, retirementGeneration);
+    return this.writeCredential(owner, service, connectionName, credential, retirementGeneration);
   }
 
   private async writeCredential(
+    owner: OwnerId,
     service: string,
     connectionName: string,
     credential: ResolvedCredential,
@@ -81,30 +91,32 @@ export class SqlConnectionStore implements IConnectionStore {
     const fence =
       retirementGeneration === undefined
         ? { sql: "1 = 1", values: [] }
-        : retirementMatches(service, connectionName, retirementGeneration);
+        : retirementMatches(owner, service, connectionName, retirementGeneration);
     const value = await this.codec.encode(JSON.stringify(credential));
     const [[accepted], , , [row]] = await this.transaction([
       retirementGeneration === undefined
         ? { sql: "select 1", values: [] }
-        : lockRetirement(service, connectionName, retirementGeneration),
+        : lockRetirement(owner, service, connectionName, retirementGeneration),
       {
-        sql: "update connections set revision = revision where service = ? and connection_name = ?",
-        values: [service, connectionName],
+        sql: "update connections set revision = revision where owner = ? and service = ? and connection_name = ?",
+        values: [owner, service, connectionName],
       },
-      queueSaasConnections(`service = ? and connection_name = ? and ${fence.sql}`, [
+      queueSaasConnections(`owner = ? and service = ? and connection_name = ? and ${fence.sql}`, [
+        owner,
         service,
         connectionName,
         ...fence.values,
       ]),
       {
-        sql: `insert into connections (id, revision, service, connection_name, value, updated_at, provider_account_id)
-          select ?, ?, ?, ?, ?, ?, ? where ${fence.sql} on conflict (service, connection_name) do update set
+        sql: `insert into connections (owner, id, revision, service, connection_name, value, updated_at, provider_account_id)
+          select ?, ?, ?, ?, ?, ?, ?, ? where ${fence.sql} on conflict (owner, service, connection_name) do update set
           revision = excluded.revision, value = excluded.value, updated_at = excluded.updated_at,
           source = 'local', managed_project_id = null, provider_config_id = null, external_user_id = null,
           remote_account_id = null, local_request_id = null, provider_account_id = excluded.provider_account_id
           where not exists (select 1 from trigger_subscriptions where connection_id = connections.id and mode <> 'resource-set' and status in ('active', 'deleting'))
           or (connections.provider_account_id is not null and connections.provider_account_id = excluded.provider_account_id) returning id, revision`,
         values: [
+          owner,
           crypto.randomUUID(),
           crypto.randomUUID(),
           service,
@@ -125,7 +137,7 @@ export class SqlConnectionStore implements IConnectionStore {
         "Cancel or abandon remote Trigger subscriptions before replacing this connection.",
         409,
       );
-    return { id: row.id as string, revision: row.revision as string, service, connectionName, credential };
+    return { owner, id: row.id as string, revision: row.revision as string, service, connectionName, credential };
   }
 
   async updateCredential(input: StoredLocalConnection, refresh = false): Promise<boolean> {
@@ -134,7 +146,7 @@ export class SqlConnectionStore implements IConnectionStore {
       { sql: "update connections set revision = revision where id = ?", values: [input.id] },
       {
         sql: `update connections set revision = ?, value = ?, updated_at = ?, provider_account_id = ?
-        where service = ? and connection_name = ? and id = ? and revision = ? and source = 'local'
+        where owner = ? and service = ? and connection_name = ? and id = ? and revision = ? and source = 'local'
         and (? = 1 or not exists (select 1 from trigger_subscriptions where connection_id = connections.id and mode <> 'resource-set' and status in ('active', 'deleting'))
         or (provider_account_id is not null and provider_account_id = ?)) returning id`,
         values: [
@@ -144,6 +156,7 @@ export class SqlConnectionStore implements IConnectionStore {
           input.credential.authType !== "no_auth" && input.credential.metadata.providerAccountVerified === true
             ? input.credential.profile.accountId
             : null,
+          input.owner,
           input.service,
           input.connectionName,
           input.id,
@@ -158,42 +171,32 @@ export class SqlConnectionStore implements IConnectionStore {
     return row !== undefined;
   }
 
-  async delete(service: string, connectionName: string): Promise<void> {
-    const retired = "not exists (select 1 from connections where service = ? and connection_name = ?)";
+  async delete(owner: OwnerId, service: string, connectionName: string): Promise<void> {
+    const match = "owner = ? and service = ? and connection_name = ?";
+    const key = [owner, service, connectionName];
+    const retired = `not exists (select 1 from connections where ${match})`;
     const results = await this.transaction([
-      initializeRetirement(service, connectionName, crypto.randomUUID()),
+      initializeRetirement(owner, service, connectionName, crypto.randomUUID()),
+      { sql: `update connection_retirements set generation = generation where ${match}`, values: key },
+      { sql: `update connections set revision = revision where ${match}`, values: key },
+      queueSaasConnections(match, key),
       {
-        sql: "update connection_retirements set generation = generation where service = ? and connection_name = ?",
-        values: [service, connectionName],
-      },
-      {
-        sql: "update connections set revision = revision where service = ? and connection_name = ?",
-        values: [service, connectionName],
-      },
-      queueSaasConnections("service = ? and connection_name = ?", [service, connectionName]),
-      {
-        sql: `delete from connections where service = ? and connection_name = ? and not exists
+        sql: `delete from connections where ${match} and not exists
         (select 1 from trigger_subscriptions where connection_id = connections.id and mode <> 'resource-set' and status in ('active', 'deleting'))`,
-        values: [service, connectionName],
+        values: key,
       },
       {
-        sql: `update connection_retirements set generation = ? where service = ? and connection_name = ? and ${retired}`,
-        values: [crypto.randomUUID(), service, connectionName, service, connectionName],
+        sql: `update connection_retirements set generation = ? where ${match} and ${retired}`,
+        values: [crypto.randomUUID(), ...key, ...key],
       },
-      {
-        sql: `delete from oauth_states where service = ? and connection_name = ? and ${retired}`,
-        values: [service, connectionName, service, connectionName],
-      },
+      { sql: `delete from oauth_states where ${match} and ${retired}`, values: [...key, ...key] },
       {
         sql: `update connection_requests set phase = 'completed', status = 'failed', error_code = 'connection_retired',
           error_message = 'The connection was disconnected during authorization.', value = null, updated_at = ?
-          where kind = 'local' and service = ? and connection_name = ? and phase in ('pending', 'processing') and ${retired}`,
-        values: [Date.now(), service, connectionName, service, connectionName],
+          where kind = 'local' and ${match} and phase in ('pending', 'processing') and ${retired}`,
+        values: [Date.now(), ...key, ...key],
       },
-      {
-        sql: "select id from connections where service = ? and connection_name = ?",
-        values: [service, connectionName],
-      },
+      { sql: `select id from connections where ${match}`, values: key },
     ]);
     if (results.at(-1)![0])
       throw new HttpRequestError(

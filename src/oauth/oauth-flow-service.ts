@@ -1,6 +1,8 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ConnectionService } from "../connection-service.ts";
 import type { StoredConnection } from "../connection-store.ts";
 import type { OAuth2AuthDefinition } from "../core/types.ts";
+import type { OwnerId } from "../owner.ts";
 import type { IProviderLoader } from "../providers/provider-loader.ts";
 import type { SaasOAuthService } from "../saas/saas-oauth-service.ts";
 import type { ISecretCodec } from "../server/secrets/secret-codec-core.ts";
@@ -35,6 +37,7 @@ export type OAuthAuthorizationStart = {
 };
 
 export interface OAuthAuthorizationStartInput {
+  owner: OwnerId;
   service: string;
   connectionName?: string;
   clientConfig?: OAuthClientConfigInput;
@@ -53,6 +56,8 @@ export interface OAuthAuthorizationCompleteInput {
  * Short-lived OAuth state stored while the browser completes authorization.
  */
 export interface OAuthAuthorizationState {
+  /** The callback writes to this owner and no other. */
+  owner: OwnerId;
   service: string;
   connectionName?: string;
   retirementGeneration: string;
@@ -157,6 +162,7 @@ export class OAuthFlowService {
     const connectionName = input.target?.connectionName ?? input.connectionName ?? crypto.randomUUID();
     const { pending, authorizationUrl } = await this.prepareAuthorization(
       {
+        owner: input.owner,
         service: input.service,
         connectionName,
       },
@@ -167,7 +173,6 @@ export class OAuthFlowService {
       connectionName,
       clientConfig: config,
       connectionRequestId: crypto.randomUUID(),
-      owner: input.owner,
       expiresAt: new Date(Date.parse(pending.createdAt) + 10 * 60_000).toISOString(),
       returnUri: input.returnUri,
       target: input.target ? { id: input.target.id, revision: input.target.revision } : undefined,
@@ -182,7 +187,7 @@ export class OAuthFlowService {
     };
   }
 
-  async getConnectionRequest(id: string, owner: string): Promise<ConnectionRequest | undefined> {
+  async getConnectionRequest(id: string, owner: OwnerId): Promise<ConnectionRequest | undefined> {
     return this.requests.get(id, owner);
   }
 
@@ -219,7 +224,7 @@ export class OAuthFlowService {
     const { service } = input;
     const connectionName = normalizeConnectionName(input.connectionName);
     this.connections.assertProviderAvailable(service);
-    const retirementGeneration = await this.connections.getRetirementGeneration(service, connectionName);
+    const retirementGeneration = await this.connections.getRetirementGeneration(input.owner, service, connectionName);
     const auth = this.clientConfigs.getOAuthDefinition(service);
     const config =
       requestConfig ??
@@ -240,6 +245,7 @@ export class OAuthFlowService {
     );
     const redirectUri = this.clientConfigs.expectedRedirectUri(service, config);
     const pending: OAuthAuthorizationState = {
+      owner: input.owner,
       service,
       connectionName,
       retirementGeneration,
@@ -392,7 +398,7 @@ export class OAuthFlowService {
         if (!appId) {
           if (request.target) {
             try {
-              await this.connections.getStoredConnection(request.target.id);
+              await this.connections.getStoredConnection(request.owner, request.target.id);
             } catch (error) {
               if (error instanceof ConnectionError && error.code === "connection_not_found")
                 throw new OAuthFlowError("app_not_found", "App not found.");
@@ -403,6 +409,7 @@ export class OAuthFlowService {
         }
       } else {
         await this.connections.setOAuthCredential(
+          pending.owner,
           pending.service,
           oauthCredential,
           pending.connectionName,
@@ -550,7 +557,7 @@ export class OAuthFlowError extends Error {
 export interface OAuthConnectionRequestInput {
   connectionName?: string;
   service: string;
-  owner: string;
+  owner: OwnerId;
   signal?: AbortSignal;
   target?: StoredConnection;
   returnUri?: string;

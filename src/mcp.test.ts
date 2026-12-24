@@ -1,7 +1,9 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CatalogStore } from "./catalog-store.ts";
 import type { IConnectionStore, StoredConnection } from "./connection-store.ts";
 import type { ActionPolicySnapshot } from "./core/action-policy.ts";
 import type { ActionDefinition, ActionExecutor, ProviderDefinition, ResolvedCredential } from "./core/types.ts";
+import type { OwnerId } from "./owner.ts";
 import type { IProviderLoader } from "./providers/provider-loader.ts";
 import type { IRunLogStore, RunLog, RunLogPage } from "./server/storage/runtime-store.ts";
 import type { RuntimeGrant } from "./server/storage/runtime-token-service.ts";
@@ -13,6 +15,7 @@ import { createCatalogStore } from "./catalog-store.ts";
 import { ConnectionService } from "./connection-service.ts";
 import { ActionPolicyService, emptyPolicyRules } from "./core/action-policy.ts";
 import { createMcpServer, listMcpToolSummaries } from "./mcp.ts";
+import { migratedOwnerId } from "./owner.ts";
 import { ActionRunner } from "./server/actions/action-runner.ts";
 
 const echoAction: ActionDefinition = {
@@ -602,6 +605,7 @@ describe("MCP server", () => {
       {
         getPolicySnapshot: async () => policy,
         runtimeGrant: {
+          owner: migratedOwnerId,
           tokenId: "token-1",
           allowedActions: ["example.*"],
           blockedActions: ["example.echo"],
@@ -706,6 +710,7 @@ describe("MCP server", () => {
       {
         getPolicySnapshot: async () => policy,
         runtimeGrant: {
+          owner: migratedOwnerId,
           tokenId: "token-1",
           allowedActions: [],
           blockedActions: [],
@@ -752,6 +757,7 @@ async function withMcpClient(
     runs: new MemoryRunLogStore(),
   });
   const server = createMcpServer({
+    owner: migratedOwnerId,
     catalog,
     connections,
     actions,
@@ -784,6 +790,7 @@ async function withAuthenticatedMcpClient(
     providerLoader,
     store: new MemoryConnectionStore([
       {
+        owner: migratedOwnerId,
         id: "connection-default",
         revision: "revision-default",
         service: "example_auth",
@@ -791,6 +798,7 @@ async function withAuthenticatedMcpClient(
         credential: defaultCredential,
       },
       {
+        owner: migratedOwnerId,
         id: "connection-secondary",
         revision: "revision-secondary",
         service: "example_auth",
@@ -801,6 +809,7 @@ async function withAuthenticatedMcpClient(
   });
   const actions = new ActionRunner({ catalog, providerLoader, connections, runs });
   const server = createMcpServer({
+    owner: migratedOwnerId,
     catalog,
     connections,
     actions,
@@ -847,18 +856,18 @@ class MemoryConnectionStore implements IConnectionStore {
 
   constructor(connections: StoredConnection[] = []) {
     for (const connection of connections) {
-      this.connections.set(this.key(connection.service, connection.connectionName), connection);
+      this.connections.set(this.key(connection.owner, connection.service, connection.connectionName), connection);
     }
   }
 
-  async get(service: string, connectionName: string): Promise<StoredConnection | undefined> {
-    return this.connections.get(this.key(service, connectionName));
+  async get(owner: OwnerId, service: string, connectionName: string): Promise<StoredConnection | undefined> {
+    return this.connections.get(this.key(owner, service, connectionName));
   }
 
   private readonly retirementGenerations = new Map<string, string>();
 
-  async getRetirementGeneration(service: string, connectionName: string): Promise<string> {
-    const key = JSON.stringify([service, connectionName]);
+  async getRetirementGeneration(owner: OwnerId, service: string, connectionName: string): Promise<string> {
+    const key = JSON.stringify([owner, service, connectionName]);
     let generation = this.retirementGenerations.get(key);
     if (!generation) {
       generation = crypto.randomUUID();
@@ -868,20 +877,22 @@ class MemoryConnectionStore implements IConnectionStore {
   }
 
   async setIfCurrentGeneration(
+    owner: OwnerId,
     service: string,
     connectionName: string,
     credential: ResolvedCredential,
     retirementGeneration: string,
   ) {
-    if ((await this.getRetirementGeneration(service, connectionName)) !== retirementGeneration) return undefined;
-    return this.set(service, connectionName, credential);
+    if ((await this.getRetirementGeneration(owner, service, connectionName)) !== retirementGeneration) return undefined;
+    return this.set(owner, service, connectionName, credential);
   }
 
-  async set(service: string, connectionName: string, credential: ResolvedCredential) {
-    const key = this.key(service, connectionName);
+  async set(owner: OwnerId, service: string, connectionName: string, credential: ResolvedCredential) {
+    const key = this.key(owner, service, connectionName);
     const connection = {
       id: this.connections.get(key)?.id ?? crypto.randomUUID(),
       revision: crypto.randomUUID(),
+      owner,
       service,
       connectionName,
       credential,
@@ -891,24 +902,24 @@ class MemoryConnectionStore implements IConnectionStore {
   }
 
   async updateCredential(connection: StoredConnection): Promise<boolean> {
-    const key = this.key(connection.service, connection.connectionName);
+    const key = this.key(connection.owner, connection.service, connection.connectionName);
     const current = this.connections.get(key);
     if (current?.id !== connection.id || current.revision !== connection.revision) return false;
     this.connections.set(key, { ...connection, revision: crypto.randomUUID() });
     return true;
   }
 
-  async delete(service: string, connectionName: string): Promise<void> {
-    this.retirementGenerations.set(JSON.stringify([service, connectionName]), crypto.randomUUID());
-    this.connections.delete(this.key(service, connectionName));
+  async delete(owner: OwnerId, service: string, connectionName: string): Promise<void> {
+    this.retirementGenerations.set(JSON.stringify([owner, service, connectionName]), crypto.randomUUID());
+    this.connections.delete(this.key(owner, service, connectionName));
   }
 
-  async list(): Promise<StoredConnection[]> {
-    return [...this.connections.values()];
+  async list(owner: OwnerId): Promise<StoredConnection[]> {
+    return [...this.connections.values()].filter((connection) => connection.owner === owner);
   }
 
-  private key(service: string, connectionName: string): string {
-    return `${service}:${connectionName}`;
+  private key(owner: OwnerId, service: string, connectionName: string): string {
+    return `${owner}:${service}:${connectionName}`;
   }
 }
 
@@ -920,11 +931,11 @@ class MemoryRunLogStore implements IRunLogStore {
     return { retentionApplied: true };
   }
 
-  async get(id: string): Promise<RunLog | undefined> {
-    return this.runs.find((run) => run.id === id);
+  async get(owner: OwnerId, id: string): Promise<RunLog | undefined> {
+    return this.runs.find((run) => run.owner === owner && run.id === id);
   }
 
-  async list(): Promise<RunLogPage> {
-    return { items: this.runs };
+  async list(owner: OwnerId): Promise<RunLogPage> {
+    return { items: this.runs.filter((run) => run.owner === owner) };
   }
 }

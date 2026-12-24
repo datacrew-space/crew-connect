@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ProviderDefinition } from "../core/types.ts";
 import type { PGliteTestServer } from "../server/storage/postgres/test-database.ts";
 import type { RuntimeDatabase } from "../server/storage/runtime-database.ts";
@@ -9,6 +10,7 @@ import { Pool } from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCatalogStore } from "../catalog-store.ts";
 import { ConnectionService } from "../connection-service.ts";
+import { migratedOwnerId, parseOwnerId } from "../owner.ts";
 import { ProviderLoader } from "../providers/provider-loader.ts";
 import { D1RuntimeDatabase } from "../server/storage/d1/runtime-store.ts";
 import { SqliteD1Database } from "../server/storage/d1/test-database.ts";
@@ -59,9 +61,14 @@ describe("OAuth retirement across runtime sessions", () => {
 
       // Both local consent APIs must reject the same delayed exchange, including a never-published alias.
       for (const mode of ["classic", "request"] as const) {
-        const start = async (flow: OAuthFlowService, name: string, owner: string): Promise<{ state: string }> => {
-          if (mode === "classic") return flow.startAuthorization({ service: "example", connectionName: name });
-          const request = await flow.startConnectionRequest({ service: "example", connectionName: name, owner });
+        const start = async (
+          flow: OAuthFlowService,
+          name: string,
+          owner = migratedOwnerId,
+        ): Promise<{ state: string }> => {
+          if (mode === "classic")
+            return flow.startAuthorization({ owner: migratedOwnerId, service: "example", connectionName: name });
+          const request = await flow.startConnectionRequest({ owner, service: "example", connectionName: name });
           return { state: request.stateHandle };
         };
         for (const previouslyConfigured of [true, false]) {
@@ -74,13 +81,20 @@ describe("OAuth retirement across runtime sessions", () => {
             profile: { accountId: "control", displayName: "Control", grantedScopes: [] },
             metadata: {},
           };
-          await fixture.first.connectionStore.set("example", control, credential);
-          await fixture.first.connectionStore.set("other-service", name, credential);
-          if (previouslyConfigured) await fixture.first.connectionStore.set("example", name, credential);
-          const controlState = await start(first.flow, control, control);
-          const waiting = await start(first.flow, name, `${name}_waiting`);
-          const inFlight = await start(first.flow, name, `${name}_inflight`);
-          const oldGeneration = await fixture.first.connectionStore.getRetirementGeneration("example", name);
+          await fixture.first.connectionStore.set(migratedOwnerId, "example", control, credential);
+          await fixture.first.connectionStore.set(migratedOwnerId, "other-service", name, credential);
+          if (previouslyConfigured)
+            await fixture.first.connectionStore.set(migratedOwnerId, "example", name, credential);
+          // A new request supersedes this owner's pending requests for the service, so the control sign-in that
+          // must stay pending in request mode belongs to another owner.
+          const controlState = await start(first.flow, control, parseOwnerId("bystander")!);
+          const waiting = await start(first.flow, name);
+          const inFlight = await start(first.flow, name);
+          const oldGeneration = await fixture.first.connectionStore.getRetirementGeneration(
+            migratedOwnerId,
+            "example",
+            name,
+          );
           const entered = Promise.withResolvers<void>();
           const released = Promise.withResolvers<void>();
           const fetcher = vi.fn(async () => {
@@ -98,10 +112,14 @@ describe("OAuth retirement across runtime sessions", () => {
           // A separately opened runtime must see and preserve the durable retirement, even absent credentials.
           const secondDatabase = await fixture.openSecond();
           const second = createServices(secondDatabase);
-          await second.connections.disconnect("example", name);
-          const retiredGeneration = await secondDatabase.connectionStore.getRetirementGeneration("example", name);
+          await second.connections.disconnect(migratedOwnerId, "example", name);
+          const retiredGeneration = await secondDatabase.connectionStore.getRetirementGeneration(
+            migratedOwnerId,
+            "example",
+            name,
+          );
           expect(retiredGeneration).not.toBe(oldGeneration);
-          await expect(secondDatabase.connectionStore.get("example", name)).resolves.toBeUndefined();
+          await expect(secondDatabase.connectionStore.get(migratedOwnerId, "example", name)).resolves.toBeUndefined();
           await expect(
             first.flow.completeAuthorization({ state: waiting.state, code: "waiting-code" }),
           ).rejects.toMatchObject({ code: "invalid_oauth_state" });
@@ -109,6 +127,7 @@ describe("OAuth retirement across runtime sessions", () => {
 
           // A state insert already encoding when DELETE ran cannot repopulate the pending ledger either.
           await fixture.first.oauthStateStore.set({
+            owner: migratedOwnerId,
             service: "example",
             connectionName: name,
             retirementGeneration: oldGeneration,
@@ -118,17 +137,21 @@ describe("OAuth retirement across runtime sessions", () => {
           await expect(secondDatabase.oauthStateStore.take("late-state")).resolves.toBeUndefined();
           released.resolve();
           const callbackError = await callback;
-          await expect(secondDatabase.connectionStore.get("example", name)).resolves.toBeUndefined();
+          await expect(secondDatabase.connectionStore.get(migratedOwnerId, "example", name)).resolves.toBeUndefined();
           expect(callbackError).toMatchObject({
             code: mode === "classic" ? "connection_retired" : "request_key_conflict",
           });
 
-          await second.connections.disconnect("example", name); // Already absent DELETE still retires the fence.
-          expect(await secondDatabase.connectionStore.getRetirementGeneration("example", name)).not.toBe(
-            retiredGeneration,
-          );
-          await expect(secondDatabase.connectionStore.get("example", control)).resolves.toMatchObject({ credential });
-          await expect(secondDatabase.connectionStore.get("other-service", name)).resolves.toMatchObject({
+          await second.connections.disconnect(migratedOwnerId, "example", name); // Already absent DELETE still retires the fence.
+          expect(
+            await secondDatabase.connectionStore.getRetirementGeneration(migratedOwnerId, "example", name),
+          ).not.toBe(retiredGeneration);
+          await expect(secondDatabase.connectionStore.get(migratedOwnerId, "example", control)).resolves.toMatchObject({
+            credential,
+          });
+          await expect(
+            secondDatabase.connectionStore.get(migratedOwnerId, "other-service", name),
+          ).resolves.toMatchObject({
             credential,
           });
           await expect(
@@ -144,14 +167,14 @@ describe("OAuth retirement across runtime sessions", () => {
             "fetch",
             vi.fn(async () => Response.json({ access_token: "fresh-token", token_type: "Bearer" })),
           );
-          const fresh = await start(second.flow, name, `${name}_fresh`);
+          const fresh = await start(second.flow, name);
           if (mode === "request") {
             // A pre-disconnect create resuming after fresh consent must not supersede that new request.
             await fixture.first.connectionRequestStore.create({
               service: "example",
               connectionName: name,
               retirementGeneration: oldGeneration,
-              owner: `${name}_fresh`,
+              owner: migratedOwnerId,
               connectionRequestId: crypto.randomUUID(),
               state: `${name}_stale-create`,
               createdAt: new Date().toISOString(),
@@ -162,7 +185,7 @@ describe("OAuth retirement across runtime sessions", () => {
             service: "example",
             connected: true,
           });
-          await expect(fixture.first.connectionStore.get("example", name)).resolves.toMatchObject({
+          await expect(fixture.first.connectionStore.get(migratedOwnerId, "example", name)).resolves.toMatchObject({
             credential: { accessToken: "fresh-token" },
           });
         }

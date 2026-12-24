@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 """MCP OAuth integration checks. Never prints credentials or response bodies.
 
 MCP_TEST_ORIGIN defaults to http://localhost:8787.
@@ -23,6 +24,7 @@ ORIGIN = os.environ.get('MCP_TEST_ORIGIN', 'http://localhost:8787').rstrip('/')
 REDIRECT = 'https://chatgpt.com/connector_platform/oauth_redirect'
 TAG = 'OAuth Integration Test ' + secrets.token_hex(5)
 SCOPE = 'mcp:access offline_access'
+OWNER = 'oauth-integration-owner'
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -142,7 +144,7 @@ class Suite:
         browser, verifier, state, status, headers, handle = self.start()
         check(status == 200 and handle is not None, 'consent page and browser handle')
         check('frame-ancestors' in headers.get('Content-Security-Policy', ''), 'consent framing protection')
-        data = {'handle': handle, 'decision': decision, 'admin_token': self.admin if admin is None else admin}
+        data = {'handle': handle, 'decision': decision, 'admin_token': self.admin if admin is None else admin, 'owner': OWNER}
         status, headers, body = browser.request('/oauth/mcp/authorize', method='POST', data=data, form=True, origin=origin)
         self.tokens()
         return status, headers, body, verifier, state
@@ -210,7 +212,7 @@ class Suite:
         _, _, _, status, _, handle = self.start()
         check(status == 200 and bool(handle), 'browser-bound consent transaction created')
         status, _, _ = Session().request('/oauth/mcp/authorize', method='POST', form=True, origin=True, data={
-            'handle': handle, 'decision': 'approve', 'admin_token': self.admin})
+            'handle': handle, 'decision': 'approve', 'admin_token': self.admin, 'owner': OWNER})
         check(status in (400, 401, 403), 'consent handle rejected in a different browser')
         self.tokens()
         status, headers, _, _, state = self.consent(decision='deny')
@@ -264,7 +266,7 @@ class Suite:
         check(status == 401, 'backing revocation immediately denies MCP')
         status, _, body = self.refresh(refresh)
         check(status == 400 and body.get('error') == 'invalid_grant', 'backing revocation denies refresh')
-        status, _, legacy = self.http.request('/api/runtime-tokens', method='POST', token=self.admin, data={
+        status, _, legacy = self.http.request('/api/runtime-tokens', method='POST', token=self.admin, extra={'x-oo-connector-owner': OWNER}, data={
             'name': TAG + ' Legacy', 'allowedActions': ['*'], 'blockedActions': [], 'allowedProxies': [], 'allowedConnections': []})
         check(status == 200 and bool(legacy.get('token')), 'legacy runtime token creation')
         self.created.add(legacy['record']['id'])

@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ActionRunner } from "../actions/action-runner.ts";
 import type { RunLogCaller, RunLogListInput } from "../storage/runtime-store.ts";
 import type { Context } from "hono";
@@ -6,6 +7,7 @@ import { Hono } from "hono";
 import { optionalString } from "../../core/cast.ts";
 import { decodeRunLogCursor } from "../storage/runtime-store.ts";
 import { jsonError } from "./http-utils.ts";
+import { readRequestOwner } from "./request-owner.ts";
 
 export interface RunLogRoutesOptions {
   actions: ActionRunner;
@@ -79,17 +81,19 @@ export function createRunLogRoutes({ actions }: RunLogRoutesOptions): Hono {
   const app = new Hono();
 
   app.get("/runs", async (context) => {
+    const owner = readRequestOwner(context);
     const query = readRunLogListInput(context);
     if (!query.ok) {
       return jsonError(context, 400, "invalid_input", query.message);
     }
 
-    return context.json(await actions.listRuns(query.input));
+    return context.json(await actions.listRuns(owner, query.input));
   });
 
   app.get("/runs/:id", async (context) => {
+    const owner = readRequestOwner(context);
     const id = context.req.param("id");
-    const run = await actions.getRun(id);
+    const run = await actions.getRun(owner, id);
     return run ? context.json(run) : jsonError(context, 404, "run_not_found", `Run not found: ${id}.`);
   });
 

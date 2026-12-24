@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { IntegrationReconcileResult, ResourceDefinition } from "./common/integration.ts";
 import type { ConnectorProxy } from "./common/proxy.ts";
 import type { JsonValue } from "./common/types.ts";
@@ -61,6 +62,7 @@ export async function executeResourceSubscriptionOperation(
   const member = consumer.id;
   const owner = {
     tokenId: consumer.tokenId,
+    ownerId: consumer.ownerId,
     service: consumer.service,
     connectionId: consumer.connectionId,
     triggerId: consumer.triggerId,

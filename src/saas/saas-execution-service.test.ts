@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ActionDefinition, ProviderDefinition } from "../core/types.ts";
 import type { RunLog } from "../server/storage/runtime-store.ts";
 
@@ -5,10 +6,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createCatalogStore } from "../catalog-store.ts";
 import { ConnectionService } from "../connection-service.ts";
 import { ActionPolicyService } from "../core/action-policy.ts";
+import { migratedOwnerId } from "../owner.ts";
 import { ActionRunner } from "../server/actions/action-runner.ts";
 import { serializeProxyFailure } from "../server/api/runtime-api.ts";
 import { createConnectApp } from "../server/connect-app.ts";
 import { TransitFileService } from "../server/files/transit-files.ts";
+import { actingForOwner } from "../server/owner-test-client.ts";
 import { ProxyRunner } from "../server/proxy/proxy-runner.ts";
 import { AesGcmSecretCodec } from "../server/secrets/secret-codec.ts";
 import { SqliteRuntimeDatabase } from "../server/storage/sqlite/runtime-store.ts";
@@ -65,7 +68,7 @@ async function setup() {
   const pending = {
     connectionRequestId: crypto.randomUUID(),
     connectionId: crypto.randomUUID(),
-    owner: "admin",
+    owner: migratedOwnerId,
     service: "example",
     connectionName: "work",
     managedProjectId: project.id,
@@ -127,6 +130,7 @@ async function setup() {
   const proxy = new ProxyRunner({ catalog, connections, providerLoader: loader, saas });
   const runAction = (overrides: Partial<Parameters<ActionRunner["run"]>[0]> = {}) =>
     actions.run({
+      owner: migratedOwnerId,
       actionId: action.id,
       input: { value: "hello" },
       caller: "http",
@@ -138,7 +142,14 @@ async function setup() {
     input: unknown = { endpoint: "/items", method: "GET" },
     overrides: Partial<Parameters<ProxyRunner["run"]>[0]> = {},
   ) => {
-    const result = await proxy.run({ service: "example", input, connectionName: "work", policy, ...overrides });
+    const result = await proxy.run({
+      owner: migratedOwnerId,
+      service: "example",
+      input,
+      connectionName: "work",
+      policy,
+      ...overrides,
+    });
     return result.ok ? result : { ok: false, ...serializeProxyFailure(result) };
   };
   return {
@@ -155,29 +166,28 @@ async function setup() {
     runProxy,
     app: async () => {
       vi.stubGlobal("fetch", fetcher);
-      return (
-        await createConnectApp({
-          catalog,
-          providerLoader: loader,
-          runtimeDatabase: db,
-          secretCodec: codec,
+      const { app } = await createConnectApp({
+        catalog,
+        providerLoader: loader,
+        runtimeDatabase: db,
+        secretCodec: codec,
+        publicOrigin: "https://connect.example",
+        adminToken: "admin",
+        transitFiles: new TransitFileService({
+          rootDir: ".tmp/saas-execution-tests",
           publicOrigin: "https://connect.example",
-          adminToken: "admin",
-          transitFiles: new TransitFileService({
-            rootDir: ".tmp/saas-execution-tests",
-            publicOrigin: "https://connect.example",
-            ttlSeconds: 60,
-            maxBytes: 1024,
-          }),
-        })
-      ).app;
+          ttlSeconds: 60,
+          maxBytes: 1024,
+        }),
+      });
+      return actingForOwner(app);
     },
   };
 }
 
 it("executes the exact account remotely and persists distinct local and remote IDs without revising the connection", async () => {
   const f = await setup();
-  const before = await f.db.connectionStore.get("example", "work");
+  const before = await f.db.connectionStore.get(migratedOwnerId, "example", "work");
   const run = await f.runAction();
   expect(run).toMatchObject({ remoteExecutionId: "remote-action", result: { ok: true, output: { value: "remote" } } });
   expect(run!.executionId).not.toBe("remote-action");
@@ -190,8 +200,11 @@ it("executes the exact account remotely and persists distinct local and remote I
     input: { value: "hello" },
   });
   expect(new Headers(init?.headers).get("authorization")).toBe("Bearer project-secret");
-  expect(await f.db.runLogStore.get(run!.executionId)).toMatchObject({ remoteExecutionId: "remote-action", ok: true });
-  expect(await f.db.connectionStore.get("example", "work")).toEqual(before);
+  expect(await f.db.runLogStore.get(migratedOwnerId, run!.executionId)).toMatchObject({
+    remoteExecutionId: "remote-action",
+    ok: true,
+  });
+  expect(await f.db.connectionStore.get(migratedOwnerId, "example", "work")).toEqual(before);
   expect(f.forbidden).not.toHaveBeenCalled();
 });
 
@@ -389,7 +402,7 @@ it("preserves safe business errors, remote correlation and Retry-After through i
   expect(body.meta).toMatchObject({ remoteExecutionId: "remote-failure", executionId: expect.any(String) });
   expect(JSON.stringify(body)).not.toContain("secret");
   expect(f.fetcher).toHaveBeenCalledTimes(2);
-  const log: RunLog | undefined = await f.db.runLogStore.get(body.meta.executionId);
+  const log: RunLog | undefined = await f.db.runLogStore.get(migratedOwnerId, body.meta.executionId);
   expect(log?.remoteExecutionId).toBe("remote-failure");
   expect(JSON.stringify(log)).not.toContain("secret");
 });

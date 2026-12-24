@@ -1,13 +1,16 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CatalogStore, RuntimeActionDefinition } from "../../catalog-store.ts";
 import type { ConnectionService } from "../../connection-service.ts";
 import type { ActionSearchDocument, ActionSearchIndexProvider } from "../../core/action-search.ts";
 import type { OAuthClientConfigService } from "../../oauth/oauth-client-config-service.ts";
+import type { OwnerId } from "../../owner.ts";
 import type { SaasProjectService } from "../../saas/saas-project-service.ts";
 import type { Context } from "hono";
 
 import { Hono } from "hono";
 import { DEFAULT_ACTION_SEARCH_LIMIT, searchActions } from "../../core/action-search.ts";
 import { optionalString } from "../../core/cast.ts";
+import { readRequestOwner } from "./request-owner.ts";
 import {
   serializeRuntimeAction,
   serializeRuntimeActionService,
@@ -106,9 +109,12 @@ export function createRuntimeCatalogRoutes({
 }: RuntimeCatalogRoutesOptions): Hono {
   const app = new Hono();
 
-  const serializeSearchResults = async (results: ActionSearchDocument[]): Promise<RuntimeActionSearchResult[]> => {
+  const serializeSearchResults = async (
+    owner: OwnerId,
+    results: ActionSearchDocument[],
+  ): Promise<RuntimeActionSearchResult[]> => {
     const authenticated = new Set(
-      await connections.listAuthenticatedServices([...new Set(results.map((result) => result.service))]),
+      await connections.listAuthenticatedServices(owner, [...new Set(results.map((result) => result.service))]),
     );
     const items: RuntimeActionSearchResult[] = [];
     for (const result of results) {
@@ -188,6 +194,7 @@ export function createRuntimeCatalogRoutes({
   });
 
   app.get("/actions/search", async (context) => {
+    const owner = readRequestOwner(context);
     const query = readSearchQuery(context, 10);
     if (!query.ok) {
       return writeRuntimeFailure(context, {
@@ -202,7 +209,7 @@ export function createRuntimeCatalogRoutes({
       service: query.service,
       limit: query.limit,
     });
-    return writeRuntimeSuccess(context, await serializeSearchResults(results));
+    return writeRuntimeSuccess(context, await serializeSearchResults(owner, results));
   });
 
   app.get("/actions/:actionId", async (context) => {

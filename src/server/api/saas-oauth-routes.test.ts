@@ -4,11 +4,13 @@ import type { SaasConnectionRequest } from "../../saas/saas-client.ts";
 
 import { afterEach, expect, it, vi } from "vitest";
 import { createCatalogStore } from "../../catalog-store.ts";
+import { migratedOwnerId, parseOwnerId } from "../../owner.ts";
 import { ProviderLoader } from "../../providers/provider-loader.ts";
 import { createConnectApp } from "../connect-app.ts";
 import { TransitFileService } from "../files/transit-files.ts";
 import { AesGcmSecretCodec } from "../secrets/secret-codec.ts";
 import { SqliteRuntimeDatabase } from "../storage/sqlite/runtime-store.ts";
+import { ownerHeader } from "./request-owner.ts";
 
 const provider: ProviderDefinition = {
   service: "example",
@@ -152,6 +154,7 @@ async function setup(adminToken: string | undefined = "admin") {
     const headers = new Headers({ "content-type": "application/json", ...input.headers });
     if (token) headers.set("authorization", `Bearer ${token}`);
     if (input.cookie) headers.set("cookie", input.cookie);
+    if (!headers.has(ownerHeader)) headers.set(ownerHeader, migratedOwnerId);
     return app.request(`https://connect.example${path}`, {
       method: input.method ?? "GET",
       headers,
@@ -203,7 +206,7 @@ it("starts remotely without a local client config, keeps cookie GET read-only, a
   expect(env.calls.find((call) => call.method === "POST")?.body).toMatchObject({
     providerConfigId: "config",
     alias: `connect-${data.connectionRequestId}`,
-    returnUri: `https://connect.example/oauth/saas/complete?request=${data.connectionRequestId}`,
+    returnUri: `https://connect.example/oauth/saas/complete?request=${data.connectionRequestId}&owner=${migratedOwnerId}`,
   });
   expect(JSON.stringify(env.calls)).not.toContain("oomol://");
   const before = env.calls.length;
@@ -219,7 +222,7 @@ it("starts remotely without a local client config, keeps cookie GET read-only, a
   expect(env.calls).toHaveLength(before);
   const result = await env.call(`/v1/connection-requests/${data.connectionRequestId}`);
   expect((await result.json()).data.status).toBe("connected");
-  const connections = await env.database.connectionStore.list();
+  const connections = await env.database.connectionStore.list(migratedOwnerId);
   expect(connections).toHaveLength(1);
   expect(connections[0]).toMatchObject({ source: "saas", profile: { accountId: "provider-user" } });
   expect(connections[0]).not.toHaveProperty("credential");
@@ -325,7 +328,7 @@ it("merges concurrent polls and resumes a persisted candidate after restart", as
   release();
   await Promise.all([first, second]);
   complete.mockRestore();
-  expect(await env.database.connectionStore.list()).toHaveLength(0);
+  expect(await env.database.connectionStore.list(migratedOwnerId)).toHaveLength(0);
   const before = env.calls.length;
   await env.restart();
   env.tick(3000);
@@ -363,7 +366,7 @@ it.each(["mismatch", "secretSummary"] as const)("does not commit an untrusted re
   expect((await env.call(`/v1/connection-requests/${data.connectionRequestId}`)).status).toBe(
     mode === "mismatch" ? 409 : 502,
   );
-  expect(await env.database.connectionStore.list()).toHaveLength(0);
+  expect(await env.database.connectionStore.list(migratedOwnerId)).toHaveLength(0);
   expect(await env.database.saasProjectStore.getCleanupStats()).toEqual({ pending: 1, manual: 0, paused: false });
 });
 
@@ -372,16 +375,16 @@ it("reconnects through the original source and never revives a deleted target", 
   const original = await env.start();
   env.tick(3000);
   await env.call(`/v1/connection-requests/${original.data.connectionRequestId}`);
-  const connection = (await env.database.connectionStore.list())[0];
+  const connection = (await env.database.connectionStore.list(migratedOwnerId))[0];
   await env.call("/api/oauth/sources/example", { method: "PUT", body: { mode: "local" } });
   const next = await env.start(`/v1/connections/by-id/${connection.id}/connect`);
   expect(next.response.status).toBe(200);
-  expect(await env.database.connectionStore.list()).toEqual([connection]);
-  await env.database.connectionStore.delete(connection.service, connection.connectionName);
+  expect(await env.database.connectionStore.list(migratedOwnerId)).toEqual([connection]);
+  await env.database.connectionStore.delete(migratedOwnerId, connection.service, connection.connectionName);
   env.tick(3000);
   const result = await env.call(`/v1/connection-requests/${next.data.connectionRequestId}`);
   expect((await result.json()).data).toMatchObject({ status: "failed", errorCode: "request_key_conflict" });
-  expect(await env.database.connectionStore.list()).toHaveLength(0);
+  expect(await env.database.connectionStore.list(migratedOwnerId)).toHaveLength(0);
   expect(await env.database.saasProjectStore.getCleanupStats()).toEqual({ pending: 2, manual: 0, paused: false });
 });
 
@@ -392,7 +395,7 @@ it("recovers an abandoned creating request as unknown without sending a new link
   await env.database.connectionRequestStore.createSaas({
     connectionRequestId: id,
     connectionId: crypto.randomUUID(),
-    owner: "local-admin",
+    owner: parseOwnerId("local-admin")!,
     service: "example",
     connectionName: crypto.randomUUID(),
     managedProjectId: project.id,
@@ -424,8 +427,8 @@ it("cancels only one waiter while shared synchronization completes for other cal
   const second = env.call(`/v1/connection-requests/${data.connectionRequestId}`);
   abort.abort();
   await polling;
-  expect(await env.database.connectionStore.list()).toHaveLength(0);
-  expect(await env.database.connectionRequestStore.get(data.connectionRequestId, "local-admin")).toMatchObject({
+  expect(await env.database.connectionStore.list(migratedOwnerId)).toHaveLength(0);
+  expect(await env.database.connectionRequestStore.get(data.connectionRequestId, migratedOwnerId)).toMatchObject({
     status: "initiated",
   });
   const third = env.call(`/v1/connection-requests/${data.connectionRequestId}`);
@@ -437,7 +440,7 @@ it("cancels only one waiter while shared synchronization completes for other cal
 
 it("keeps a local reconnect local after changing the new-connection default to SaaS", async () => {
   const env = await setup();
-  const local = await env.database.connectionStore.set("example", "local", {
+  const local = await env.database.connectionStore.set(migratedOwnerId, "example", "local", {
     authType: "oauth2",
     accessToken: "local-access",
     tokenType: "Bearer",
@@ -472,7 +475,7 @@ it("creates named Console requests and reconnects through the original source af
     body: {},
     headers: { origin: "https://connect.example", "x-openconnector-request": "sync" },
   });
-  const connection = await env.database.connectionStore.get("example", "work");
+  const connection = await env.database.connectionStore.get(migratedOwnerId, "example", "work");
   expect(connection?.source).toBe("saas");
   await env.call("/api/oauth/sources/example", { method: "PUT", body: { mode: "local" } });
   const count = env.calls.filter((call) => call.path.endsWith("/link")).length;

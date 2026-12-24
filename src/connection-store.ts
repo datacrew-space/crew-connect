@@ -1,4 +1,6 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CredentialProfile, ResolvedCredential } from "./core/types.ts";
+import type { OwnerId } from "./owner.ts";
 
 export interface SaasConnectionReference {
   managedProjectId: string;
@@ -11,6 +13,7 @@ export interface SaasConnectionReference {
 export interface StoredSaasConnection {
   source: "saas";
   credential?: never;
+  owner: OwnerId;
   id: string;
   revision: string;
   service: string;
@@ -25,6 +28,7 @@ export type StoredConnection = StoredLocalConnection | StoredSaasConnection;
 
 export interface StoredLocalConnection {
   source?: "local";
+  owner: OwnerId;
   id: string;
   revision: string;
   service: string;
@@ -33,19 +37,26 @@ export interface StoredLocalConnection {
 }
 
 /**
- * Storage contract for local and SaaS provider connections.
+ * Storage contract for local and SaaS provider connections. A connection name is unique per owner and service,
+ * and every read and write stays within the named owner.
  */
 export interface IConnectionStore {
-  get(service: string, connectionName: string): Promise<StoredConnection | undefined>;
-  getRetirementGeneration(service: string, connectionName: string): Promise<string>;
+  get(owner: OwnerId, service: string, connectionName: string): Promise<StoredConnection | undefined>;
+  getRetirementGeneration(owner: OwnerId, service: string, connectionName: string): Promise<string>;
   setIfCurrentGeneration(
+    owner: OwnerId,
     service: string,
     connectionName: string,
     credential: ResolvedCredential,
     retirementGeneration: string,
   ): Promise<StoredLocalConnection | undefined>;
-  set(service: string, connectionName: string, credential: ResolvedCredential): Promise<StoredLocalConnection>;
+  set(
+    owner: OwnerId,
+    service: string,
+    connectionName: string,
+    credential: ResolvedCredential,
+  ): Promise<StoredLocalConnection>;
   updateCredential(input: StoredLocalConnection, refresh?: boolean): Promise<boolean>;
-  delete(service: string, connectionName: string): Promise<void>;
-  list(): Promise<StoredConnection[]>;
+  delete(owner: OwnerId, service: string, connectionName: string): Promise<void>;
+  list(owner: OwnerId): Promise<StoredConnection[]>;
 }

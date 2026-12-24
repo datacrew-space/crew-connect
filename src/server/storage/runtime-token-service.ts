@@ -1,9 +1,13 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { TokenPolicy } from "../../core/action-policy.ts";
 import type { RuntimeLogger } from "../../core/types.ts";
+import type { OwnerId } from "../../owner.ts";
 
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
 export interface RuntimeTokenRecord {
+  /** Set at creation and never changed. */
+  owner: OwnerId;
   id: string;
   name: string;
   tokenHash: string;
@@ -17,6 +21,7 @@ export interface RuntimeTokenRecord {
 }
 
 export interface RuntimeTokenSummary {
+  owner: OwnerId;
   id: string;
   name: string;
   allowedActions: string[];
@@ -46,6 +51,7 @@ const tokenPrefix = "oct_";
 
 export interface RuntimeGrant extends TokenPolicy {
   tokenId: string;
+  owner: OwnerId;
 }
 
 export class RuntimeTokenService {
@@ -58,6 +64,7 @@ export class RuntimeTokenService {
   }
 
   async createToken(
+    owner: OwnerId,
     name: string,
     policy: TokenPolicy = {
       allowedActions: [],
@@ -69,6 +76,7 @@ export class RuntimeTokenService {
     const token = `${tokenPrefix}${randomBytes(32).toString("base64url")}`;
     const now = new Date().toISOString();
     const record: RuntimeTokenRecord = {
+      owner,
       id: randomUUID(),
       name: name.trim(),
       tokenHash: hashRuntimeToken(token),
@@ -109,6 +117,7 @@ export class RuntimeTokenService {
     await this.recordLastUsed(matched.id);
     return {
       tokenId: matched.id,
+      owner: matched.owner,
       allowedActions: matched.allowedActions,
       blockedActions: matched.blockedActions,
       allowedProxies: matched.allowedProxies,
@@ -140,6 +149,7 @@ export function hashRuntimeToken(token: string): string {
 
 export function summarizeRuntimeToken(record: RuntimeTokenRecord): RuntimeTokenSummary {
   return {
+    owner: record.owner,
     id: record.id,
     name: record.name,
     allowedActions: record.allowedActions,

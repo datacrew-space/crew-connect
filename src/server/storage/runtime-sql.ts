@@ -1,6 +1,8 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 /**
  * Row decoding and query helpers shared by the SQL-backed runtime stores (SQLite, PostgreSQL and D1).
  */
+import type { OwnerId } from "../../owner.ts";
 import type { RuntimePolicyRecord } from "./runtime-policy-store.ts";
 import type { RunLog, RunLogListInput, RunLogPage } from "./runtime-store.ts";
 import type { RuntimeTokenRecord } from "./runtime-token-service.ts";
@@ -12,7 +14,7 @@ export type RuntimeRow = Record<string, unknown>;
 
 /** The `runtime_tokens` columns every token query reads back, in the order `readRuntimeTokenRow` decodes. */
 export const runtimeTokenColumns =
-  "id, name, token_hash, allowed_actions, blocked_actions, allowed_proxies, allowed_connections, allowed_triggers, created_at, last_used_at";
+  "id, name, token_hash, allowed_actions, blocked_actions, allowed_proxies, allowed_connections, allowed_triggers, created_at, last_used_at, owner";
 
 /** Read a column the query selected as a string, rejecting anything the schema cannot produce. */
 export function readString(row: RuntimeRow, key: string): string {
@@ -37,12 +39,13 @@ export function parseJson<T>(value: string): T {
 /** Decode a `runs` row, preferring the indexed `service` column over the serialized copy. */
 export function readRunLogRow(row: RuntimeRow): RunLog {
   const run = parseJson<RunLog>(readString(row, "value"));
-  return { ...run, service: readString(row, "service") };
+  return { ...run, service: readString(row, "service"), owner: readString(row, "owner") as OwnerId };
 }
 
 /** Decode a `runtime_tokens` row into the record the token service stores. */
 export function readRuntimeTokenRow(row: RuntimeRow): RuntimeTokenRecord {
   return {
+    owner: readString(row, "owner") as OwnerId,
     id: readString(row, "id"),
     name: readString(row, "name"),
     tokenHash: readString(row, "token_hash"),
@@ -73,6 +76,7 @@ export function readRuntimePolicyRow(row: RuntimeRow): RuntimePolicyRecord {
  * backend, synchronously or asynchronously, and returns the raw rows including that lookahead row.
  */
 export async function listRunLogs(
+  owner: OwnerId,
   input: RunLogListInput,
   maxLimit: number,
   placeholder: (position: number) => string,
@@ -83,6 +87,7 @@ export async function listRunLogs(
   const conditions: string[] = [];
   const values: Array<string | number> = [];
   const bind = (value: string | number): string => placeholder(values.push(value));
+  conditions.push(`owner = ${bind(owner)}`);
   if (cursor) {
     conditions.push(
       `(started_at < ${bind(cursor.startedAt)} or (started_at = ${bind(cursor.startedAt)} and id < ${bind(cursor.id)}))`,
@@ -100,8 +105,7 @@ export async function listRunLogs(
   if (input.ok !== undefined) {
     conditions.push(`ok = ${bind(input.ok ? 1 : 0)}`);
   }
-  const where = conditions.length > 0 ? `where ${conditions.join(" and ")}` : "";
-  const sql = `select service, value from runs ${where} order by started_at desc, id desc limit ${bind(limit + 1)}`;
+  const sql = `select service, owner, value from runs where ${conditions.join(" and ")} order by started_at desc, id desc limit ${bind(limit + 1)}`;
 
   const runs = (await execute(sql, values)).map(readRunLogRow);
   const items = runs.slice(0, limit);

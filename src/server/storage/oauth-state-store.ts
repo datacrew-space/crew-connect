@@ -1,4 +1,6 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { IOAuthStateStore, OAuthAuthorizationState } from "../../oauth/oauth-flow-service.ts";
+import type { OwnerId } from "../../owner.ts";
 import type { ISecretCodec } from "../secrets/secret-codec-core.ts";
 import type { RequestTransaction } from "./connection-request-store.ts";
 
@@ -22,24 +24,27 @@ export class SqlOAuthStateStore implements IOAuthStateStore {
   async set(state: OAuthAuthorizationState): Promise<void> {
     const connectionName = normalizeConnectionName(state.connectionName);
     const value = await this.codec.encode(JSON.stringify(state));
-    const fence = retirementMatches(state.service, connectionName, state.retirementGeneration);
+    const fence = retirementMatches(state.owner, state.service, connectionName, state.retirementGeneration);
     await this.transaction([
-      initializeRetirement(state.service, connectionName, state.retirementGeneration),
-      lockRetirement(state.service, connectionName, state.retirementGeneration),
+      initializeRetirement(state.owner, state.service, connectionName, state.retirementGeneration),
+      lockRetirement(state.owner, state.service, connectionName, state.retirementGeneration),
       {
-        sql: `insert into oauth_states (state, value, created_at, service, connection_name)
-        select ?, ?, ?, ?, ? where ${fence.sql}
+        sql: `insert into oauth_states (state, value, created_at, owner, service, connection_name)
+        select ?, ?, ?, ?, ?, ? where ${fence.sql}
         on conflict(state) do update set value = excluded.value, created_at = excluded.created_at,
-          service = excluded.service, connection_name = excluded.connection_name`,
-        values: [state.state, value, state.createdAt, state.service, connectionName, ...fence.values],
+          owner = excluded.owner, service = excluded.service, connection_name = excluded.connection_name`,
+        values: [state.state, value, state.createdAt, state.owner, state.service, connectionName, ...fence.values],
       },
     ]);
   }
 
   async take(state: string): Promise<OAuthAuthorizationState | undefined> {
     const [[row]] = await this.transaction([
-      { sql: "delete from oauth_states where state = ? returning value", values: [state] },
+      { sql: "delete from oauth_states where state = ? returning value, owner", values: [state] },
     ]);
-    return row ? (JSON.parse(await this.codec.decode(row.value as string)) as OAuthAuthorizationState) : undefined;
+    if (!row) return undefined;
+    // The column is authoritative: state written before owners existed carries none in its value.
+    const value = JSON.parse(await this.codec.decode(row.value as string)) as OAuthAuthorizationState;
+    return { ...value, owner: row.owner as OwnerId };
   }
 }

@@ -1,7 +1,9 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { PendingSaasRequest, SaasCandidate, SaasRequestLease } from "./connection-request-store.ts";
 import type { RuntimeDatabase } from "./runtime-database.ts";
 
 import { beforeEach, describe, expect, it } from "vitest";
+import { migratedOwnerId, parseOwnerId } from "../../owner.ts";
 
 const project = { id: "managed", projectId: "project", baseUrl: "https://example.com", apiKey: "project-secret" };
 const candidate: SaasCandidate = {
@@ -15,7 +17,7 @@ function pending(): PendingSaasRequest {
   return {
     connectionRequestId: crypto.randomUUID(),
     connectionId: crypto.randomUUID(),
-    owner: "admin",
+    owner: migratedOwnerId,
     service: "example",
     connectionName: crypto.randomUUID(),
     managedProjectId: project.id,
@@ -46,10 +48,10 @@ export function saasProjectStoreTests(getDatabase: () => RuntimeDatabase): void 
       const oldId = await store.getInstanceId();
       const lease = await ready();
       await database.connectionRequestStore.completeSaas(lease);
-      const abandoned = await ready({ ...pending(), owner: "other" });
-      await database.connectionRequestStore.cancelSaas(abandoned.pending.connectionRequestId, "other");
+      const abandoned = await ready({ ...pending(), owner: parseOwnerId("other")! });
+      await database.connectionRequestStore.cancelSaas(abandoned.pending.connectionRequestId, parseOwnerId("other")!);
       await store.setSource("example", { managedProjectId: project.id, providerConfigId: "config" });
-      const local = await database.connectionStore.set("local", "work", { authType: "no_auth" });
+      const local = await database.connectionStore.set(migratedOwnerId, "local", "work", { authType: "no_auth" });
       const marketplace = {
         discoveryUrl: "https://market.example",
         apiKeyEncrypted: "market-key",
@@ -60,11 +62,11 @@ export function saasProjectStoreTests(getDatabase: () => RuntimeDatabase): void 
       await database.marketplaceStore.setConfig(marketplace);
       const localRequest = {
         connectionRequestId: crypto.randomUUID(),
-        owner: "local",
+        owner: parseOwnerId("local")!,
         service: "local",
         connectionName: "work",
         state: crypto.randomUUID(),
-        retirementGeneration: await database.connectionStore.getRetirementGeneration("local", "work"),
+        retirementGeneration: await database.connectionStore.getRetirementGeneration(migratedOwnerId, "local", "work"),
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + 60_000).toISOString(),
       };
@@ -87,9 +89,11 @@ export function saasProjectStoreTests(getDatabase: () => RuntimeDatabase): void 
         projects: 0,
         cleanup: 0,
       });
-      expect(await database.connectionStore.get("local", "work")).toEqual(local);
+      expect(await database.connectionStore.get(migratedOwnerId, "local", "work")).toEqual(local);
       expect(await database.marketplaceStore.getConfig()).toEqual(marketplace);
-      expect(await database.connectionRequestStore.get(localRequest.connectionRequestId, "local")).toMatchObject({
+      expect(
+        await database.connectionRequestStore.get(localRequest.connectionRequestId, parseOwnerId("local")!),
+      ).toMatchObject({
         status: "initiated",
       });
       await store.saveProject(project);
@@ -118,7 +122,7 @@ export function saasProjectStoreTests(getDatabase: () => RuntimeDatabase): void 
       const database = getDatabase();
       const store = database.saasProjectStore;
       const lease = await ready();
-      await database.connectionRequestStore.cancelSaas(lease.pending.connectionRequestId, "admin");
+      await database.connectionRequestStore.cancelSaas(lease.pending.connectionRequestId, migratedOwnerId);
       const task = (await store.claimCleanup(Date.now()))!;
       expect(await store.saveCleanupAccount(task, "recovered-account")).toBe(true);
       await store.pauseCleanup(task, "stale-key");
@@ -159,7 +163,7 @@ export function saasProjectStoreTests(getDatabase: () => RuntimeDatabase): void 
       expect(await store.deleteProject(project.id)).toBe(false);
       expect(await database.connectionRequestStore.completeSaas(lease)).toBe("connected");
       expect(await store.deleteProject(project.id)).toBe(false);
-      await database.connectionStore.delete("example", lease.pending.connectionName);
+      await database.connectionStore.delete(migratedOwnerId, "example", lease.pending.connectionName);
       expect(await store.deleteProject(project.id)).toBe(false);
       const task = await store.claimCleanup(Date.now());
       expect(task?.connectedAccountId).toBe(candidate.connectedAccountId);
@@ -182,7 +186,7 @@ export function saasProjectStoreTests(getDatabase: () => RuntimeDatabase): void 
       const database = getDatabase();
       const lease = await ready();
       expect(await database.connectionRequestStore.completeSaas(lease)).toBe("connected");
-      const connection = await database.connectionStore.get("example", lease.pending.connectionName);
+      const connection = await database.connectionStore.get(migratedOwnerId, "example", lease.pending.connectionName);
       expect(connection).toMatchObject({
         source: "saas",
         id: lease.pending.connectionId,
@@ -193,7 +197,9 @@ export function saasProjectStoreTests(getDatabase: () => RuntimeDatabase): void 
         },
       });
       expect(connection).not.toHaveProperty("credential");
-      expect(await database.connectionStore.get("example", lease.pending.connectionName)).toEqual(connection);
+      expect(await database.connectionStore.get(migratedOwnerId, "example", lease.pending.connectionName)).toEqual(
+        connection,
+      );
       expect(await database.connectionRequestStore.completeSaas(lease)).toBe("lease_lost");
       expect(await database.saasProjectStore.claimCleanup(Date.now())).toBeUndefined();
     });
@@ -204,13 +210,17 @@ export function saasProjectStoreTests(getDatabase: () => RuntimeDatabase): void 
       expect(
         await database.connectionRequestStore.claimSaas(
           lease.pending.connectionRequestId,
-          "other",
+          parseOwnerId("other")!,
           Date.now() + 660_000,
         ),
       ).toBeUndefined();
       const claims = await Promise.all(
         [1, 2].map(() =>
-          database.connectionRequestStore.claimSaas(lease.pending.connectionRequestId, "admin", Date.now() + 660_000),
+          database.connectionRequestStore.claimSaas(
+            lease.pending.connectionRequestId,
+            migratedOwnerId,
+            Date.now() + 660_000,
+          ),
         ),
       );
       expect(claims.filter(Boolean)).toHaveLength(1);
@@ -225,8 +235,12 @@ export function saasProjectStoreTests(getDatabase: () => RuntimeDatabase): void 
       const requests = getDatabase().connectionRequestStore;
       const lease = await requests.createSaas(pending());
       expect(await requests.releaseSaas(lease, 0)).toBe(true);
-      expect(await requests.claimSaas(lease.pending.connectionRequestId, "admin")).toBeUndefined();
-      const recovered = await requests.claimSaas(lease.pending.connectionRequestId, "admin", Date.now() + 3_000);
+      expect(await requests.claimSaas(lease.pending.connectionRequestId, migratedOwnerId)).toBeUndefined();
+      const recovered = await requests.claimSaas(
+        lease.pending.connectionRequestId,
+        migratedOwnerId,
+        Date.now() + 3_000,
+      );
       expect(recovered).toMatchObject({ phase: "creating", remoteRequestId: null });
     });
 
@@ -234,7 +248,11 @@ export function saasProjectStoreTests(getDatabase: () => RuntimeDatabase): void 
       const database = getDatabase();
       const original = await ready();
       await database.connectionRequestStore.completeSaas(original);
-      const connection = (await database.connectionStore.get("example", original.pending.connectionName))!;
+      const connection = (await database.connectionStore.get(
+        migratedOwnerId,
+        "example",
+        original.pending.connectionName,
+      ))!;
       const replacement = await ready(
         {
           ...pending(),
@@ -243,9 +261,9 @@ export function saasProjectStoreTests(getDatabase: () => RuntimeDatabase): void 
         },
         { ...candidate, connectedAccountId: "new-account" },
       );
-      await database.connectionStore.delete("example", connection.connectionName);
+      await database.connectionStore.delete(migratedOwnerId, "example", connection.connectionName);
       expect(await database.connectionRequestStore.completeSaas(replacement)).toBe("conflict");
-      expect(await database.connectionStore.get("example", connection.connectionName)).toBeUndefined();
+      expect(await database.connectionStore.get(migratedOwnerId, "example", connection.connectionName)).toBeUndefined();
       const tasks = await Promise.all([
         database.saasProjectStore.claimCleanup(Date.now()),
         database.saasProjectStore.claimCleanup(Date.now()),
@@ -257,7 +275,11 @@ export function saasProjectStoreTests(getDatabase: () => RuntimeDatabase): void 
       const database = getDatabase();
       const original = await ready();
       await database.connectionRequestStore.completeSaas(original);
-      const connection = (await database.connectionStore.get("example", original.pending.connectionName))!;
+      const connection = (await database.connectionStore.get(
+        migratedOwnerId,
+        "example",
+        original.pending.connectionName,
+      ))!;
       const replacement = await ready(
         {
           ...pending(),
@@ -267,7 +289,7 @@ export function saasProjectStoreTests(getDatabase: () => RuntimeDatabase): void 
         { ...candidate, connectedAccountId: "new-account" },
       );
       expect(await database.connectionRequestStore.completeSaas(replacement)).toBe("connected");
-      expect(await database.connectionStore.get("example", connection.connectionName)).toMatchObject({
+      expect(await database.connectionStore.get(migratedOwnerId, "example", connection.connectionName)).toMatchObject({
         id: connection.id,
         reference: { connectedAccountId: "new-account" },
       });
@@ -279,11 +301,15 @@ export function saasProjectStoreTests(getDatabase: () => RuntimeDatabase): void 
       const lease = await ready();
       await database.connectionRequestStore.create({
         connectionRequestId: crypto.randomUUID(),
-        owner: "admin",
+        owner: migratedOwnerId,
         service: "example",
         connectionName: "local",
         state: crypto.randomUUID(),
-        retirementGeneration: await database.connectionStore.getRetirementGeneration("example", "local"),
+        retirementGeneration: await database.connectionStore.getRetirementGeneration(
+          migratedOwnerId,
+          "example",
+          "local",
+        ),
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + 60_000).toISOString(),
       });
@@ -293,20 +319,26 @@ export function saasProjectStoreTests(getDatabase: () => RuntimeDatabase): void 
         connectedAccountId: candidate.connectedAccountId,
       });
       const expired = await ready(
-        { ...pending(), owner: "expired", expiresAt: new Date(Date.now() - 90_000_000).toISOString() },
+        { ...pending(), owner: parseOwnerId("expired")!, expiresAt: new Date(Date.now() - 90_000_000).toISOString() },
         { ...candidate, connectedAccountId: "expired-account" },
       );
       await database.connectionRequestStore.create({
         connectionRequestId: crypto.randomUUID(),
-        owner: "admin",
+        owner: migratedOwnerId,
         service: "example",
         connectionName: "local",
         state: crypto.randomUUID(),
-        retirementGeneration: await database.connectionStore.getRetirementGeneration("example", "local"),
+        retirementGeneration: await database.connectionStore.getRetirementGeneration(
+          migratedOwnerId,
+          "example",
+          "local",
+        ),
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + 60_000).toISOString(),
       });
-      expect(await database.connectionRequestStore.get(expired.pending.connectionRequestId, "expired")).toBeUndefined();
+      expect(
+        await database.connectionRequestStore.get(expired.pending.connectionRequestId, parseOwnerId("expired")!),
+      ).toBeUndefined();
       expect((await database.saasProjectStore.claimCleanup(Date.now()))?.connectedAccountId).toBe("expired-account");
     });
 
@@ -315,11 +347,15 @@ export function saasProjectStoreTests(getDatabase: () => RuntimeDatabase): void 
       const state = crypto.randomUUID();
       await database.connectionRequestStore.create({
         connectionRequestId: crypto.randomUUID(),
-        owner: "admin",
+        owner: migratedOwnerId,
         service: "example",
         connectionName: "local",
         state,
-        retirementGeneration: await database.connectionStore.getRetirementGeneration("example", "local"),
+        retirementGeneration: await database.connectionStore.getRetirementGeneration(
+          migratedOwnerId,
+          "example",
+          "local",
+        ),
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + 60_000).toISOString(),
       });
@@ -331,9 +367,9 @@ export function saasProjectStoreTests(getDatabase: () => RuntimeDatabase): void 
     it("cancels known requests into cleanup and uses lease CAS for retries", async () => {
       const database = getDatabase();
       const lease = await ready();
-      await database.connectionRequestStore.cancelSaas(lease.pending.connectionRequestId, "other");
+      await database.connectionRequestStore.cancelSaas(lease.pending.connectionRequestId, parseOwnerId("other")!);
       expect(await database.saasProjectStore.claimCleanup(Date.now())).toBeUndefined();
-      await database.connectionRequestStore.cancelSaas(lease.pending.connectionRequestId, "admin");
+      await database.connectionRequestStore.cancelSaas(lease.pending.connectionRequestId, migratedOwnerId);
       expect(await database.connectionRequestStore.completeSaas(lease)).toBe("lease_lost");
       const first = (await database.saasProjectStore.claimCleanup(Date.now()))!;
       const second = (await database.saasProjectStore.claimCleanup(Date.now() + 46_000))!;
@@ -391,7 +427,7 @@ export function saasMaintenanceTests(
     await database.resetRuntimeData();
     expect(await database.saasProjectStore.getInstanceId()).toBe(identity);
     expect(await database.saasProjectStore.getProject()).toBeUndefined();
-    expect(await database.connectionStore.list()).toEqual([]);
+    expect(await database.connectionStore.list(migratedOwnerId)).toEqual([]);
     expect(await database.saasProjectStore.claimCleanup(Date.now())).toBeUndefined();
   });
 }

@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { IConnectionStore, StoredConnection } from "../connection-store.ts";
 import type {
   ActionExecutor,
@@ -6,6 +7,7 @@ import type {
   ProviderDefinition,
   ResolvedCredential,
 } from "../core/types.ts";
+import type { OwnerId } from "../owner.ts";
 import type { IProviderLoader } from "../providers/provider-loader.ts";
 import type { ISecretCodec } from "../server/secrets/secret-codec-core.ts";
 import type { IOAuthClientConfigStore, OAuthClientConfig } from "./oauth-client-config-service.ts";
@@ -16,6 +18,8 @@ import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCatalogStore } from "../catalog-store.ts";
 import { ConnectionService } from "../connection-service.ts";
+import { migratedOwnerId } from "../owner.ts";
+import { parseOwnerId } from "../owner.ts";
 import { provider as slackProvider } from "../providers/slack/definition.ts";
 import { provider as slackbotProvider } from "../providers/slackbot/definition.ts";
 import { executors as slackbotExecutors } from "../providers/slackbot/executors.ts";
@@ -272,7 +276,11 @@ describe("OAuthFlowService", () => {
       },
     });
 
-    const started = await services.flow.startAuthorization({ service: "example", connectionName: "work" });
+    const started = await services.flow.startAuthorization({
+      owner: migratedOwnerId,
+      service: "example",
+      connectionName: "work",
+    });
     const authorizationUrl = new URL(started.authorizationUrl);
 
     expect(authorizationUrl.origin).toBe("https://example.com");
@@ -296,8 +304,8 @@ describe("OAuthFlowService", () => {
 
     const started =
       entry === "authorization"
-        ? await services.flow.startAuthorization({ service: "tencent_docs" })
-        : await services.flow.startConnectionRequest({ service: "tencent_docs", owner: "test-owner" });
+        ? await services.flow.startAuthorization({ owner: migratedOwnerId, service: "tencent_docs" })
+        : await services.flow.startConnectionRequest({ service: "tencent_docs", owner: parseOwnerId("test-owner")! });
     const url = new URL(started.authorizationUrl);
 
     expect(url.searchParams.getAll("scope")).toEqual(["all"]);
@@ -337,8 +345,8 @@ describe("OAuthFlowService", () => {
       ] as const) {
         const started =
           entry === "authorization"
-            ? await services.flow.startAuthorization({ service })
-            : await services.flow.startConnectionRequest({ service, owner: "test-owner" });
+            ? await services.flow.startAuthorization({ owner: migratedOwnerId, service })
+            : await services.flow.startConnectionRequest({ service, owner: parseOwnerId("test-owner")! });
         const authorizationUrl = new URL(started.authorizationUrl);
         expect(authorizationUrl.searchParams.get("redirect_uri")).toBe(redirectUri);
         const state = "state" in started ? started.state : started.stateHandle;
@@ -371,8 +379,8 @@ describe("OAuthFlowService", () => {
 
       const started =
         entry === "authorization"
-          ? await services.flow.startAuthorization({ service: "example" })
-          : await services.flow.startConnectionRequest({ service: "example", owner: "test-owner" });
+          ? await services.flow.startAuthorization({ owner: migratedOwnerId, service: "example" })
+          : await services.flow.startConnectionRequest({ service: "example", owner: parseOwnerId("test-owner")! });
       expect(new URL(started.authorizationUrl).searchParams.get("redirect_uri")).toBe("app://oauth/callback");
       // The administrator removes the override while the browser is at the provider.
       await configure(undefined);
@@ -396,8 +404,9 @@ describe("OAuthFlowService", () => {
       redirectUri: "app://oauth/callback",
     });
     await services.states.set({
+      owner: migratedOwnerId,
       service: "example",
-      retirementGeneration: await services.connections.getRetirementGeneration("example"),
+      retirementGeneration: await services.connections.getRetirementGeneration(migratedOwnerId, "example"),
       state: "legacy-state",
       createdAt: new Date().toISOString(),
     });
@@ -422,7 +431,7 @@ describe("OAuthFlowService", () => {
       requestedScopes: ["read"],
     });
 
-    const started = await services.flow.startAuthorization({ service: "example" });
+    const started = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "example" });
 
     expect(new URL(started.authorizationUrl).searchParams.get("scope")).toBe("read");
   });
@@ -440,13 +449,14 @@ describe("OAuthFlowService", () => {
     );
 
     const started = await services.flow.startAuthorization({
+      owner: migratedOwnerId,
       service: "selectable",
       authorizationOptionIds: ["feature"],
     });
     expect(new URL(started.authorizationUrl).searchParams.get("scope")).toBe("core base middle feature");
 
     await services.flow.completeAuthorization({ state: started.state, code: "code" });
-    await expect(services.connections.getCredential("selectable")).resolves.toMatchObject({
+    await expect(services.connections.getCredential(migratedOwnerId, "selectable")).resolves.toMatchObject({
       profile: { grantedScopes: ["core", "base", "middle", "feature"] },
     });
   });
@@ -459,10 +469,11 @@ describe("OAuthFlowService", () => {
       clientSecret: "client-secret",
     });
 
-    const unnamed = await services.flow.startAuthorization({ service: "optional" });
+    const unnamed = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "optional" });
     expect(new URL(unnamed.authorizationUrl).searchParams.get("scope")).toBe("core");
 
     const selected = await services.flow.startAuthorization({
+      owner: migratedOwnerId,
       service: "optional",
       authorizationOptionIds: ["feature"],
     });
@@ -474,14 +485,16 @@ describe("OAuthFlowService", () => {
       clientSecret: "client-secret",
       requestedScopes: ["core", "feature"],
     });
-    const configured = await services.flow.startAuthorization({ service: "optional" });
+    const configured = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "optional" });
     expect(new URL(configured.authorizationUrl).searchParams.get("scope")).toBe("core feature");
   });
 
   it("requires OAuth client config before authorization", async () => {
     const services = createServices([oauthProvider]);
 
-    await expect(services.flow.startAuthorization({ service: "example" })).rejects.toMatchObject({
+    await expect(
+      services.flow.startAuthorization({ owner: migratedOwnerId, service: "example" }),
+    ).rejects.toMatchObject({
       code: "oauth_client_config_required",
     });
   });
@@ -497,6 +510,7 @@ describe("OAuthFlowService", () => {
     );
 
     const started = await services.flow.startAuthorization({
+      owner: migratedOwnerId,
       service: "custom_oauth",
       connectionName: "tenant-a",
       clientConfig: {
@@ -517,6 +531,7 @@ describe("OAuthFlowService", () => {
     });
 
     const second = await services.flow.startAuthorization({
+      owner: migratedOwnerId,
       service: "custom_oauth",
       connectionName: "tenant-a",
       clientConfig: {
@@ -527,7 +542,9 @@ describe("OAuthFlowService", () => {
       },
     });
     await services.flow.completeAuthorization({ state: second.state, code: "code" });
-    await expect(services.connections.getCredential("custom_oauth", "tenant-a")).resolves.toMatchObject({
+    await expect(
+      services.connections.getCredential(migratedOwnerId, "custom_oauth", "tenant-a"),
+    ).resolves.toMatchObject({
       metadata: {
         oauthClientConfig: {
           clientId: "custom-client-id",
@@ -556,6 +573,7 @@ describe("OAuthFlowService", () => {
       vi.fn(async () => Response.json({ code: 0, data: { access_token: "access-token", token_type: "Bearer" } })),
     );
     const input = {
+      owner: migratedOwnerId,
       service: "custom_oauth",
       connectionName: "tenant-a",
       clientConfig: {
@@ -573,7 +591,7 @@ describe("OAuthFlowService", () => {
         message: "profile unavailable",
       },
     );
-    await expect(services.connections.listConnections()).resolves.toEqual([]);
+    await expect(services.connections.listConnections(migratedOwnerId)).resolves.toEqual([]);
     await expect(services.states.take(first.state)).resolves.toBeUndefined();
 
     const retry = await services.flow.startAuthorization(input);
@@ -583,7 +601,9 @@ describe("OAuthFlowService", () => {
     ).resolves.toMatchObject({
       connected: true,
     });
-    await expect(services.connections.getCredential("custom_oauth", "tenant-a")).resolves.toMatchObject({
+    await expect(
+      services.connections.getCredential(migratedOwnerId, "custom_oauth", "tenant-a"),
+    ).resolves.toMatchObject({
       profile: { accountId: "account-1" },
       metadata: { oauthClientConfig: input.clientConfig },
     });
@@ -597,6 +617,7 @@ describe("OAuthFlowService", () => {
 
     await expect(
       services.flow.startAuthorization({
+        owner: migratedOwnerId,
         service: "custom_oauth",
         clientConfig: { clientId: "client-id", clientSecret: "client-secret", extra: { tenant: "tenant" } },
       }),
@@ -628,7 +649,7 @@ describe("OAuthFlowService", () => {
       clientSecret: "client-secret",
     });
 
-    const started = await services.flow.startAuthorization({ service: "override_oauth" });
+    const started = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "override_oauth" });
     const authorizationUrl = new URL(started.authorizationUrl);
 
     expect(authorizationUrl.searchParams.get("client_id")).toBe("client-id");
@@ -652,17 +673,21 @@ describe("OAuthFlowService", () => {
       vi.fn(async () => Response.json({ access_token: "access-token", token_type: "Bearer" })),
     );
 
-    const started = await services.flow.startAuthorization({ service: "example", connectionName: "work" });
+    const started = await services.flow.startAuthorization({
+      owner: migratedOwnerId,
+      service: "example",
+      connectionName: "work",
+    });
     await expect(services.flow.completeAuthorization({ state: started.state, code: "code" })).resolves.toEqual({
       service: "example",
       connected: true,
     });
 
-    await expect(services.connections.getCredential("example", "work")).resolves.toMatchObject({
+    await expect(services.connections.getCredential(migratedOwnerId, "example", "work")).resolves.toMatchObject({
       authType: "oauth2",
       accessToken: "access-token",
     });
-    await expect(services.connections.getCredential("example")).resolves.toBeUndefined();
+    await expect(services.connections.getCredential(migratedOwnerId, "example")).resolves.toBeUndefined();
   });
 
   it("does not store OAuth credentials when the callback signal is already cancelled", async () => {
@@ -682,13 +707,13 @@ describe("OAuthFlowService", () => {
     const controller = new AbortController();
     controller.abort();
 
-    const started = await services.flow.startAuthorization({ service: "example" });
+    const started = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "example" });
     await expect(
       services.flow.completeAuthorization({ state: started.state, code: "code", signal: controller.signal }),
     ).rejects.toMatchObject({
       code: "connection_cancelled",
     });
-    await expect(services.connections.getCredential("example")).resolves.toBeUndefined();
+    await expect(services.connections.getCredential(migratedOwnerId, "example")).resolves.toBeUndefined();
   });
 
   it("keeps the Slack bot install identity and excludes top-level tokens from metadata", async () => {
@@ -716,10 +741,10 @@ describe("OAuthFlowService", () => {
       ),
     );
 
-    const started = await services.flow.startAuthorization({ service: "slackbot" });
+    const started = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "slackbot" });
     await services.flow.completeAuthorization({ state: started.state, code: "bot-code" });
 
-    const credential = await services.connections.getCredential("slackbot");
+    const credential = await services.connections.getCredential(migratedOwnerId, "slackbot");
     expect(credential).toMatchObject({
       authType: "oauth2",
       accessToken: "xoxb-bot-secret",
@@ -739,7 +764,7 @@ describe("OAuthFlowService", () => {
     const slackRequests = vi.mocked(fetch).mock.calls.length;
     const install = slackbotExecutors["slackbot.get_installation"]!;
     await expect(
-      install({}, { getCredential: async (service) => services.connections.getCredential(service) }),
+      install({}, { getCredential: async (service) => services.connections.getCredential(migratedOwnerId, service) }),
     ).resolves.toMatchObject({
       ok: true,
       output: {
@@ -787,19 +812,19 @@ describe("OAuthFlowService", () => {
     });
     vi.stubGlobal("fetch", fetcher);
 
-    const userStarted = await services.flow.startAuthorization({ service: "slack" });
+    const userStarted = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "slack" });
     const userAuthorizationUrl = new URL(userStarted.authorizationUrl);
     expect(userAuthorizationUrl.pathname).toBe("/oauth/v2_user/authorize");
     expect(userAuthorizationUrl.searchParams.get("scope")).toContain("search:read");
     await services.flow.completeAuthorization({ state: userStarted.state, code: "user-code" });
 
-    const botStarted = await services.flow.startAuthorization({ service: "slackbot" });
+    const botStarted = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "slackbot" });
     const botAuthorizationUrl = new URL(botStarted.authorizationUrl);
     expect(botAuthorizationUrl.pathname).toBe("/oauth/v2/authorize");
     expect(botAuthorizationUrl.searchParams.get("scope")).not.toContain("search:read");
     await services.flow.completeAuthorization({ state: botStarted.state, code: "bot-code" });
 
-    await expect(services.connections.getCredential("slack")).resolves.toMatchObject({
+    await expect(services.connections.getCredential(migratedOwnerId, "slack")).resolves.toMatchObject({
       authType: "oauth2",
       accessToken: "xoxp-user-access",
       refreshToken: "user-refresh",
@@ -809,7 +834,7 @@ describe("OAuthFlowService", () => {
         scope: "channels:read,chat:write,search:read",
       },
     });
-    await expect(services.connections.getCredential("slackbot")).resolves.toMatchObject({
+    await expect(services.connections.getCredential(migratedOwnerId, "slackbot")).resolves.toMatchObject({
       authType: "oauth2",
       accessToken: "bot-access",
       refreshToken: "bot-refresh",
@@ -875,6 +900,7 @@ describe("OAuthFlowService", () => {
     const attempts = [];
     for (const tenant of ["tenant-a", "tenant-b"]) {
       const started = await services.flow.startAuthorization({
+        owner: migratedOwnerId,
         service: "slack",
         connectionName: tenant,
         clientConfig: { clientId: `${tenant}-client`, clientSecret: `${tenant}-secret`, requestedScopes },
@@ -889,7 +915,7 @@ describe("OAuthFlowService", () => {
     }
     for (const { tenant, started } of attempts.reverse()) {
       await services.flow.completeAuthorization({ state: started.state, code: tenant });
-      await expect(services.connections.getCredential("slack", tenant)).resolves.toMatchObject({
+      await expect(services.connections.getCredential(migratedOwnerId, "slack", tenant)).resolves.toMatchObject({
         authType: "oauth2",
         accessToken: `xoxp-${tenant}`,
         refreshToken: `${tenant}-refresh`,
@@ -903,14 +929,15 @@ describe("OAuthFlowService", () => {
         },
       });
     }
-    await expect(services.connections.getCredential("slack")).resolves.toBeUndefined();
-    await expect(services.connections.getCredential("slackbot")).resolves.toBeUndefined();
+    await expect(services.connections.getCredential(migratedOwnerId, "slack")).resolves.toBeUndefined();
+    await expect(services.connections.getCredential(migratedOwnerId, "slackbot")).resolves.toBeUndefined();
     await expect(services.clientConfigs.getConfig("slack")).resolves.toMatchObject({
       clientId: "shared-client",
       clientSecret: "shared-secret",
     });
     await expect(
       services.flow.startAuthorization({
+        owner: migratedOwnerId,
         service: "slackbot",
         clientConfig: { clientId: "bot-client", clientSecret: "bot-secret" },
       }),
@@ -929,7 +956,7 @@ describe("OAuthFlowService", () => {
     });
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
-    const started = await services.flow.startAuthorization({ service: "example" });
+    const started = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "example" });
     vi.setSystemTime(new Date("2026-01-01T00:00:00.002Z"));
 
     await expect(services.flow.completeAuthorization({ state: started.state, code: "code" })).rejects.toMatchObject({
@@ -951,19 +978,21 @@ describe("OAuthFlowService", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-01-01T00:00:01.001Z"));
     await services.states.set({
+      owner: migratedOwnerId,
       service: "example",
       retirementGeneration: "expired-state-generation",
       state: "expired",
       createdAt: "2026-01-01T00:00:00.000Z",
     });
     await services.states.set({
+      owner: migratedOwnerId,
       service: "example",
       retirementGeneration: "expired-state-generation",
       state: "current",
       createdAt: "2026-01-01T00:00:00.001Z",
     });
 
-    await services.flow.startAuthorization({ service: "example" });
+    await services.flow.startAuthorization({ owner: migratedOwnerId, service: "example" });
 
     await expect(services.states.take("expired")).resolves.toBeUndefined();
     await expect(services.states.take("current")).resolves.toMatchObject({ state: "current" });
@@ -980,6 +1009,7 @@ describe("OAuthFlowService", () => {
       },
     });
     await services.states.set({
+      owner: migratedOwnerId,
       service: "example",
       retirementGeneration: "expired-state-generation",
       state: "bad-created-at",
@@ -1007,7 +1037,7 @@ describe("OAuthFlowService", () => {
       vi.fn(async () => new Response("x".repeat(1024 * 1024 + 1))),
     );
 
-    const started = await services.flow.startAuthorization({ service: "example" });
+    const started = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "example" });
     await expect(services.flow.completeAuthorization({ state: started.state, code: "code" })).rejects.toThrow(
       "OAuth token response exceeds 1048576 bytes",
     );
@@ -1030,15 +1060,15 @@ describe("OAuthFlowService", () => {
       vi.fn(async () => Response.json({ access_token: "access-token", token_type: "Bearer" })),
     );
 
-    const started = await services.flow.startAuthorization({ service: "pkce" });
+    const started = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "pkce" });
     await services.flow.completeAuthorization({ state: started.state, code: "code" });
 
-    await expect(services.connections.getCredential("pkce")).resolves.toMatchObject({
+    await expect(services.connections.getCredential(migratedOwnerId, "pkce")).resolves.toMatchObject({
       authType: "oauth2",
       metadata: { oauthAuthorizationId: started.state },
     });
     // And it reaches the public summary, which is where a caller reads it.
-    await expect(services.connections.getConnectionSummary("pkce")).resolves.toMatchObject({
+    await expect(services.connections.getConnectionSummary(migratedOwnerId, "pkce")).resolves.toMatchObject({
       oauthAuthorizationId: started.state,
     });
   });
@@ -1058,10 +1088,10 @@ describe("OAuthFlowService", () => {
       vi.fn(async () => Response.json({ access_token: "access-token", token_type: "Bearer" })),
     );
 
-    const started = await services.flow.startAuthorization({ service: "pkce" });
+    const started = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "pkce" });
     await services.flow.completeAuthorization({ state: started.state, code: "code" });
 
-    await expect(services.connections.getCredential("pkce")).resolves.toMatchObject({
+    await expect(services.connections.getCredential(migratedOwnerId, "pkce")).resolves.toMatchObject({
       authType: "oauth2",
       metadata: {
         oauthClientSecretExtra: {
@@ -1083,7 +1113,7 @@ describe("OAuthFlowService", () => {
     );
     vi.stubGlobal("fetch", fetcher);
 
-    const started = await services.flow.startAuthorization({ service: "pkce" });
+    const started = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "pkce" });
     const authorizationUrl = new URL(started.authorizationUrl);
 
     expect(authorizationUrl.searchParams.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]+$/);
@@ -1111,7 +1141,7 @@ describe("OAuthFlowService", () => {
     );
     vi.stubGlobal("fetch", fetcher);
 
-    const started = await services.flow.startAuthorization({ service: "callback_parameter" });
+    const started = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "callback_parameter" });
     await services.flow.completeAuthorization({
       state: started.state,
       code: "code",
@@ -1122,7 +1152,7 @@ describe("OAuthFlowService", () => {
     expect(tokenBody).toBeInstanceOf(URLSearchParams);
     expect(String(tokenBody)).toContain("employer=employer-id");
     expect(String(tokenBody)).not.toContain("untrusted");
-    await expect(services.connections.getCredential("callback_parameter")).resolves.toMatchObject({
+    await expect(services.connections.getCredential(migratedOwnerId, "callback_parameter")).resolves.toMatchObject({
       providerSecret: { oauthRefreshParameters: { employer: "employer-id" } },
     });
   });
@@ -1142,13 +1172,17 @@ describe("OAuthFlowService", () => {
       vi.fn(async () => Response.json({ token: "intercom-token" })),
     );
 
-    const started = await services.flow.startAuthorization({ service: "example", connectionName: "work" });
+    const started = await services.flow.startAuthorization({
+      owner: migratedOwnerId,
+      service: "example",
+      connectionName: "work",
+    });
     await expect(services.flow.completeAuthorization({ state: started.state, code: "code" })).resolves.toEqual({
       service: "example",
       connected: true,
     });
 
-    await expect(services.connections.getCredential("example", "work")).resolves.toMatchObject({
+    await expect(services.connections.getCredential(migratedOwnerId, "example", "work")).resolves.toMatchObject({
       authType: "oauth2",
       accessToken: "intercom-token",
     });
@@ -1177,7 +1211,7 @@ describe("OAuthFlowService", () => {
     );
     vi.stubGlobal("fetch", fetcher);
 
-    const started = await services.flow.startAuthorization({ service: "custom_oauth" });
+    const started = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "custom_oauth" });
     const authorizationUrl = new URL(started.authorizationUrl);
 
     expect(authorizationUrl.toString()).toContain("https://example.com/common/authorize");
@@ -1195,7 +1229,7 @@ describe("OAuthFlowService", () => {
       secret: "client-secret",
       state: started.state,
     });
-    await expect(services.connections.getCredential("custom_oauth")).resolves.toMatchObject({
+    await expect(services.connections.getCredential(migratedOwnerId, "custom_oauth")).resolves.toMatchObject({
       authType: "oauth2",
       accessToken: "custom-access-token",
       refreshToken: "custom-refresh-token",
@@ -1206,7 +1240,7 @@ describe("OAuthFlowService", () => {
         posthog_base_url: "https://eu.posthog.com",
       },
     });
-    const credential = await services.connections.getCredential("custom_oauth");
+    const credential = await services.connections.getCredential(migratedOwnerId, "custom_oauth");
     expect(credential?.authType).toBe("oauth2");
     if (credential?.authType === "oauth2") {
       expect(credential.metadata).not.toHaveProperty("access_token");
@@ -1233,7 +1267,7 @@ describe("OAuthFlowService", () => {
       vi.fn(async () => Response.json({ access_token: "access-token", token_type: "Bearer" })),
     );
 
-    const started = await services.flow.startAuthorization({ service: "base_url_oauth" });
+    const started = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "base_url_oauth" });
     expect(new URL(started.authorizationUrl).toString()).toContain(
       "https://tenant.example.com/oauth/tenant%2Fa/authorize",
     );
@@ -1253,7 +1287,7 @@ describe("OAuthFlowService", () => {
       },
     });
     await services.clientConfigs.upsertConfig({ service: "pkce", clientId: "client-id", clientSecret: "secret" });
-    const started = await services.flow.startAuthorization({ service: "pkce" });
+    const started = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "pkce" });
     await services.flow.completeAuthorization({ state: started.state, code: "authorization-code" });
     expect(verifier).toBeDefined();
     expect(createHash("sha256").update(verifier!).digest("base64url")).toBe(
@@ -1291,7 +1325,7 @@ describe("OAuthFlowService", () => {
       extra: { tenant: "tenant" },
     });
 
-    const started = await services.flow.startAuthorization({ service: "example" });
+    const started = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "example" });
     await services.flow.completeAuthorization({
       state: started.state,
       code: "authorization-code",
@@ -1299,7 +1333,7 @@ describe("OAuthFlowService", () => {
       callbackQuery: "?shop_id=41&shop_id=42&hmac=signature",
     });
 
-    await expect(services.connections.getCredential("example")).resolves.toMatchObject({
+    await expect(services.connections.getCredential(migratedOwnerId, "example")).resolves.toMatchObject({
       authType: "oauth2",
       accessToken: "provider-access-token",
       refreshToken: "provider-access-token",
@@ -1324,7 +1358,9 @@ describe("OAuthFlowService", () => {
       },
     });
 
-    await expect(services.flow.startAuthorization({ service: "base_url_oauth" })).rejects.toSatisfy(
+    await expect(
+      services.flow.startAuthorization({ owner: migratedOwnerId, service: "base_url_oauth" }),
+    ).rejects.toSatisfy(
       (error: unknown) =>
         error instanceof Error &&
         "code" in error &&
@@ -1414,14 +1450,14 @@ class EmptyProviderLoader implements IProviderLoader {
 class MemoryConnectionStore implements IConnectionStore {
   private readonly store = new Map<string, StoredConnection>();
 
-  async get(service: string, connectionName: string): Promise<StoredConnection | undefined> {
-    return this.store.get(createConnectionKey(service, connectionName));
+  async get(owner: OwnerId, service: string, connectionName: string): Promise<StoredConnection | undefined> {
+    return this.store.get(createConnectionKey(owner, service, connectionName));
   }
 
   private readonly retirementGenerations = new Map<string, string>();
 
-  async getRetirementGeneration(service: string, connectionName: string): Promise<string> {
-    const key = JSON.stringify([service, connectionName]);
+  async getRetirementGeneration(owner: OwnerId, service: string, connectionName: string): Promise<string> {
+    const key = JSON.stringify([owner, service, connectionName]);
     let generation = this.retirementGenerations.get(key);
     if (!generation) {
       generation = crypto.randomUUID();
@@ -1431,20 +1467,22 @@ class MemoryConnectionStore implements IConnectionStore {
   }
 
   async setIfCurrentGeneration(
+    owner: OwnerId,
     service: string,
     connectionName: string,
     credential: ResolvedCredential,
     retirementGeneration: string,
   ) {
-    if ((await this.getRetirementGeneration(service, connectionName)) !== retirementGeneration) return undefined;
-    return this.set(service, connectionName, credential);
+    if ((await this.getRetirementGeneration(owner, service, connectionName)) !== retirementGeneration) return undefined;
+    return this.set(owner, service, connectionName, credential);
   }
 
-  async set(service: string, connectionName: string, credential: ResolvedCredential) {
-    const key = createConnectionKey(service, connectionName);
+  async set(owner: OwnerId, service: string, connectionName: string, credential: ResolvedCredential) {
+    const key = createConnectionKey(owner, service, connectionName);
     const connection = {
       id: this.store.get(key)?.id ?? crypto.randomUUID(),
       revision: crypto.randomUUID(),
+      owner,
       service,
       connectionName,
       credential,
@@ -1454,25 +1492,25 @@ class MemoryConnectionStore implements IConnectionStore {
   }
 
   async updateCredential(input: StoredConnection): Promise<boolean> {
-    const key = createConnectionKey(input.service, input.connectionName);
+    const key = createConnectionKey(input.owner, input.service, input.connectionName);
     const current = this.store.get(key);
     if (current?.id !== input.id || current.revision !== input.revision) return false;
     this.store.set(key, { ...input, revision: crypto.randomUUID() });
     return true;
   }
 
-  async delete(service: string, connectionName: string): Promise<void> {
-    this.retirementGenerations.set(JSON.stringify([service, connectionName]), crypto.randomUUID());
-    this.store.delete(createConnectionKey(service, connectionName));
+  async delete(owner: OwnerId, service: string, connectionName: string): Promise<void> {
+    this.retirementGenerations.set(JSON.stringify([owner, service, connectionName]), crypto.randomUUID());
+    this.store.delete(createConnectionKey(owner, service, connectionName));
   }
 
-  async list(): Promise<StoredConnection[]> {
-    return [...this.store.values()];
+  async list(owner: OwnerId): Promise<StoredConnection[]> {
+    return [...this.store.values()].filter((connection) => connection.owner === owner);
   }
 }
 
-function createConnectionKey(service: string, connectionName: string): string {
-  return `${service}:${connectionName}`;
+function createConnectionKey(owner: OwnerId, service: string, connectionName: string): string {
+  return `${owner}:${service}:${connectionName}`;
 }
 
 class MemoryOAuthClientConfigStore implements IOAuthClientConfigStore {
@@ -1520,7 +1558,7 @@ it.each(["cloud_recording:read:recording", "cloud_recording:read:recording:admin
   async (recordingScope) => {
     const services = createServices([{ ...zoomProvider, actions: [] }]);
     await services.clientConfigs.upsertConfig({ service: "zoom", clientId: "client", clientSecret: "secret" });
-    const meeting = await services.flow.startAuthorization({ service: "zoom" });
+    const meeting = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "zoom" });
     const defaultScopes = new URL(meeting.authorizationUrl).searchParams.get("scope")!.split(" ");
     expect(defaultScopes).toContain("meeting:write:meeting");
     expect(defaultScopes.some((scope) => scope.startsWith("cloud_recording:"))).toBe(false);
@@ -1530,7 +1568,7 @@ it.each(["cloud_recording:read:recording", "cloud_recording:read:recording:admin
       clientSecret: "secret",
       requestedScopes: [...defaultScopes, recordingScope],
     });
-    const recording = await services.flow.startAuthorization({ service: "zoom" });
+    const recording = await services.flow.startAuthorization({ owner: migratedOwnerId, service: "zoom" });
     expect(new URL(recording.authorizationUrl).searchParams.get("scope")!.split(" ")).toEqual([
       ...defaultScopes,
       recordingScope,

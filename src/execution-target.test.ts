@@ -1,8 +1,10 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ConnectionSummary, ResolvedConnection } from "./connection-service.ts";
 
 import { expect, it, vi } from "vitest";
 import { ActionPolicyService } from "./core/action-policy.ts";
 import { resolveExecutionTarget } from "./execution-target.ts";
+import { migratedOwnerId } from "./owner.ts";
 
 const account: ConnectionSummary = {
   id: "account",
@@ -28,7 +30,9 @@ it.each(["action", "proxy", "trigger"] as const)(
       getConnectionSummary: async () => ({ ...account, id: "other" }),
       resolveConnection: vi.fn<() => Promise<ResolvedConnection>>(),
     };
-    await expect(resolveExecutionTarget({ connections, service: "example", operation, policy })).rejects.toMatchObject({
+    await expect(
+      resolveExecutionTarget({ owner: migratedOwnerId, connections, service: "example", operation, policy }),
+    ).rejects.toMatchObject({
       code: "connection_not_allowed",
       kind: "forbidden",
     });
@@ -46,7 +50,9 @@ it.each(["action", "proxy", "trigger"] as const)(
         summary: { ...account, id: "other" },
       }),
     };
-    await expect(resolveExecutionTarget({ connections, service: "example", operation, policy })).rejects.toMatchObject({
+    await expect(
+      resolveExecutionTarget({ owner: migratedOwnerId, connections, service: "example", operation, policy }),
+    ).rejects.toMatchObject({
       code: "connection_not_allowed",
       kind: "forbidden",
     });
@@ -62,6 +68,7 @@ it("binds a local credential to the selected service", async () => {
     metadata: {},
   };
   const target = await resolveExecutionTarget({
+    owner: migratedOwnerId,
     service: "example",
     operation: "trigger",
     policy,
@@ -77,6 +84,7 @@ it("binds a local credential to the selected service", async () => {
 it.each(["proxy", "trigger"] as const)("rejects the final Marketplace source for %s", async (operation) => {
   await expect(
     resolveExecutionTarget({
+      owner: migratedOwnerId,
       service: "example",
       operation,
       policy,

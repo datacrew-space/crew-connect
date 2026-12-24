@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CatalogStore } from "../../catalog-store.ts";
 import type { ConnectionService, ConnectionSummary } from "../../connection-service.ts";
 import type { ActionPolicyDecision, ActionPolicySnapshot } from "../../core/action-policy.ts";
@@ -6,6 +7,7 @@ import type { RuntimeExecutionOptions } from "../../core/runtime-execution.ts";
 import type { RuntimeLogger, ExecutionContext, ExecutionResult, TransitFileWriter } from "../../core/types.ts";
 import type { ExecutionTarget } from "../../execution-target.ts";
 import type { MarketplaceService } from "../../marketplace/marketplace-service.ts";
+import type { OwnerId } from "../../owner.ts";
 import type { IProviderLoader } from "../../providers/provider-loader.ts";
 import type { SaasExecutionService } from "../../saas/saas-execution-service.ts";
 import type { IRunLogStore, RunLog, RunLogCaller, RunLogListInput, RunLogPage } from "../storage/runtime-store.ts";
@@ -35,6 +37,8 @@ export interface ActionRunnerOptions extends RuntimeExecutionOptions {
 }
 
 export interface RunActionInput {
+  /** Whose connections the action may use, and who the run record belongs to. */
+  owner: OwnerId;
   actionId: string;
   input: unknown;
   caller: RunLogCaller;
@@ -112,6 +116,7 @@ export class ActionRunner {
       try {
         connection = await resolveExecutionTarget({
           connections: this.options.connections,
+          owner: input.owner,
           service: action.service,
           connectionName: input.connectionName,
           connectionId: input.connectionId,
@@ -205,6 +210,7 @@ export class ActionRunner {
     const durationMs = completedAtMs - startedAtMs;
     const auditError = safeRunLogError(result.error);
     const runLog: RunLog = {
+      owner: input.owner,
       id: executionId,
       remoteExecutionId,
       service: action.service,
@@ -262,12 +268,12 @@ export class ActionRunner {
     };
   }
 
-  listRuns(input?: RunLogListInput): Promise<RunLogPage> {
-    return this.options.runs.list(input);
+  listRuns(owner: OwnerId, input?: RunLogListInput): Promise<RunLogPage> {
+    return this.options.runs.list(owner, input);
   }
 
-  getRun(id: string): Promise<RunLog | undefined> {
-    return this.options.runs.get(id);
+  getRun(owner: OwnerId, id: string): Promise<RunLog | undefined> {
+    return this.options.runs.get(owner, id);
   }
 
   private createExecutionContext(

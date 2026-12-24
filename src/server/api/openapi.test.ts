@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ProviderDefinition } from "../../core/types.ts";
 import type { OpenApiDocumentOptions } from "./openapi.ts";
 
@@ -59,7 +60,7 @@ describe("action execution OpenAPI", () => {
         required: false,
         schema: { type: "string", minLength: 1 },
         description:
-          "Optional runtime-wide key for deduplicating retries of the same action request. Leading and trailing whitespace is trimmed; the remaining value must be non-empty and must not exceed 255 UTF-8 bytes. Reuse a key only for retries with the same action, input, effective connection, and stored runtime token. When this header is present, the action input must not exceed an object/array nesting depth of 100 levels.",
+          "Optional key, separate for each owner, for deduplicating retries of the same action request. Leading and trailing whitespace is trimmed; the remaining value must be non-empty and must not exceed 255 UTF-8 bytes. Reuse a key only for retries with the same action, input, effective connection, and stored runtime token. When this header is present, the action input must not exceed an object/array nesting depth of 100 levels.",
       });
       expect(path.post.parameters).toContainEqual({
         name: "connectionName",

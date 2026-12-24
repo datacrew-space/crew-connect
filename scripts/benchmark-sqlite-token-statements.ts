@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 /** Run with `node scripts/benchmark-sqlite-token-statements.ts`; timings are not CI assertions. */
 import type { RuntimeTokenRecord } from "../src/server/storage/runtime-token-service.ts";
 
@@ -6,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { DatabaseSync } from "node:sqlite";
+import { migratedOwnerId } from "../src/owner.ts";
 import { readRuntimeTokenRow, runtimeTokenColumns } from "../src/server/storage/runtime-sql.ts";
 import { SqliteRuntimeDatabase, SqliteRuntimeTokenStore } from "../src/server/storage/sqlite/runtime-store.ts";
 
@@ -60,6 +62,7 @@ async function benchmark(filename: string, iterations: number, schema?: string):
     for (let index = 0; index < tokenCount; index++) {
       await reused.add({
         id: `token-${index}`,
+        owner: migratedOwnerId,
         name: `Token ${index}`,
         tokenHash: hashes[index],
         allowedActions: ["github.*"],

@@ -1,6 +1,8 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { migratedOwnerId } from "../../../owner.ts";
 import { AesGcmSecretCodec } from "../../secrets/secret-codec.ts";
 import { saasProjectStoreTests, saasMaintenanceTests } from "../saas-project-store.cases.ts";
 import { migratePostgresDatabase } from "./migrations.ts";
@@ -96,8 +98,9 @@ describe.skipIf(!testPostgresUrl)("PostgreSQL runtime integration", () => {
 
   it("atomically consumes OAuth state across database instances", async () => {
     await first.oauthStateStore.set({
+      owner: migratedOwnerId,
       service: "gmail",
-      retirementGeneration: await first.connectionStore.getRetirementGeneration("gmail", "default"),
+      retirementGeneration: await first.connectionStore.getRetirementGeneration(migratedOwnerId, "gmail", "default"),
       state: "state-1",
       createdAt: "2026-06-30T00:00:00.000Z",
     });
@@ -108,6 +111,7 @@ describe.skipIf(!testPostgresUrl)("PostgreSQL runtime integration", () => {
 
   it("atomically claims idempotency keys across database instances", async () => {
     const claim = {
+      owner: migratedOwnerId,
       keyHash: "key-hash",
       requestHash: "request-hash",
       now: "2026-06-30T00:00:00.000Z",
@@ -132,8 +136,8 @@ describe.skipIf(!testPostgresUrl)("PostgreSQL runtime integration", () => {
       },
       metadata: {},
     };
-    const created = await first.connectionStore.set("github", "default", credential);
-    const updated = await second.connectionStore.set("github", "default", {
+    const created = await first.connectionStore.set(migratedOwnerId, "github", "default", credential);
+    const updated = await second.connectionStore.set(migratedOwnerId, "github", "default", {
       ...credential,
       apiKey: "updated-token",
     });

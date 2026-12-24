@@ -1,5 +1,7 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { IConnectionStore, StoredConnection } from "../../connection-store.ts";
 import type { ExecutionContext, ResolvedCredential } from "../../core/types.ts";
+import type { OwnerId } from "../../owner.ts";
 import type { ToolAnnotations } from "@modelcontextprotocol/server";
 
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
@@ -8,6 +10,7 @@ import * as z from "zod/v4";
 import { createCatalogStore } from "../../catalog-store.ts";
 import { ConnectionService } from "../../connection-service.ts";
 import { setDefaultGuardedFetchDnsLookup } from "../../core/guarded-fetch.ts";
+import { migratedOwnerId } from "../../owner.ts";
 import { ProviderLoader } from "../provider-loader.ts";
 import { executorModules } from "../registry.generated.ts";
 import { provider } from "./definition.ts";
@@ -102,9 +105,12 @@ it("registers a bounded provider and dispatches a live-schema tool with a Header
       providerLoader: loader,
       store: new MemoryConnectionStore(),
     });
-    const connected = await connections.connectWithApiKey("baizhi_mcp", { values: { apiKey: syntheticKey } });
+    const connected = await connections.connectWithApiKey("baizhi_mcp", {
+      owner: migratedOwnerId,
+      values: { apiKey: syntheticKey },
+    });
     expect(connected).toMatchObject({ service: "baizhi_mcp", configured: true });
-    const context: ExecutionContext = { getCredential: connections.forConnection().getCredential };
+    const context: ExecutionContext = { getCredential: connections.forConnection(migratedOwnerId).getCredential };
 
     const discovered = await list!({}, context);
     expect(discovered).toMatchObject({
@@ -136,14 +142,17 @@ it("registers a bounded provider and dispatches a live-schema tool with a Header
 class MemoryConnectionStore implements IConnectionStore {
   private stored?: StoredConnection;
 
-  async get(service: string, connectionName: string): Promise<StoredConnection | undefined> {
-    return this.stored?.service === service && this.stored.connectionName === connectionName ? this.stored : undefined;
+  async get(owner: OwnerId, service: string, connectionName: string): Promise<StoredConnection | undefined> {
+    const stored = this.stored;
+    return stored?.owner === owner && stored.service === service && stored.connectionName === connectionName
+      ? stored
+      : undefined;
   }
 
   private readonly retirementGenerations = new Map<string, string>();
 
-  async getRetirementGeneration(service: string, connectionName: string): Promise<string> {
-    const key = JSON.stringify([service, connectionName]);
+  async getRetirementGeneration(owner: OwnerId, service: string, connectionName: string): Promise<string> {
+    const key = JSON.stringify([owner, service, connectionName]);
     let generation = this.retirementGenerations.get(key);
     if (!generation) {
       generation = crypto.randomUUID();
@@ -153,17 +162,18 @@ class MemoryConnectionStore implements IConnectionStore {
   }
 
   async setIfCurrentGeneration(
+    owner: OwnerId,
     service: string,
     connectionName: string,
     credential: ResolvedCredential,
     retirementGeneration: string,
   ) {
-    if ((await this.getRetirementGeneration(service, connectionName)) !== retirementGeneration) return undefined;
-    return this.set(service, connectionName, credential);
+    if ((await this.getRetirementGeneration(owner, service, connectionName)) !== retirementGeneration) return undefined;
+    return this.set(owner, service, connectionName, credential);
   }
 
-  async set(service: string, connectionName: string, credential: ResolvedCredential) {
-    this.stored = { id: "synthetic-connection", revision: "1", service, connectionName, credential };
+  async set(owner: OwnerId, service: string, connectionName: string, credential: ResolvedCredential) {
+    this.stored = { owner, id: "synthetic-connection", revision: "1", service, connectionName, credential };
     return this.stored;
   }
 
@@ -172,12 +182,12 @@ class MemoryConnectionStore implements IConnectionStore {
     return true;
   }
 
-  async delete(): Promise<void> {
-    this.stored = undefined;
+  async delete(owner: OwnerId): Promise<void> {
+    if (this.stored?.owner === owner) this.stored = undefined;
   }
 
-  async list(): Promise<StoredConnection[]> {
-    return this.stored ? [this.stored] : [];
+  async list(owner: OwnerId): Promise<StoredConnection[]> {
+    return this.stored?.owner === owner ? [this.stored] : [];
   }
 }
 

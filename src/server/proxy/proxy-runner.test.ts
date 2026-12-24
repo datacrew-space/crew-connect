@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ConnectionService, ConnectionSummary } from "../../connection-service.ts";
 import type {
   ActionExecutor,
@@ -17,6 +18,7 @@ import { createCatalogStore } from "../../catalog-store.ts";
 import { ConnectionError } from "../../connection-error.ts";
 import { ActionPolicyService } from "../../core/action-policy.ts";
 import { providerErrorCodes } from "../../core/provider-error-codes.ts";
+import { migratedOwnerId } from "../../owner.ts";
 import { serializeProxyFailure } from "../api/runtime-api.ts";
 import { serializeRuntimeActionResult } from "../api/runtime-api.ts";
 import { ProxyRunner } from "./proxy-runner.ts";
@@ -104,6 +106,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         input: { endpoint: "/items", method: "GET" },
         policy: openPolicy,
@@ -130,6 +133,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         input: { endpoint: "/items", method: "GET" },
         policy: new ActionPolicyService({ allowedProxies: ["other"] }).createSnapshot(),
@@ -164,7 +168,12 @@ describe("ProxyRunner", () => {
     );
 
     await expect(
-      runProxyHttp(runner, { service: "example", input: { endpoint: "/items", method: "GET" }, policy }),
+      runProxyHttp(runner, {
+        owner: migratedOwnerId,
+        service: "example",
+        input: { endpoint: "/items", method: "GET" },
+        policy,
+      }),
     ).resolves.toMatchObject({
       ok: false,
       errorCode: "proxy_blocked",
@@ -193,7 +202,12 @@ describe("ProxyRunner", () => {
     );
 
     await expect(
-      runProxyHttp(runner, { service: "example", input: { endpoint: "/items", method: "GET" }, policy }),
+      runProxyHttp(runner, {
+        owner: migratedOwnerId,
+        service: "example",
+        input: { endpoint: "/items", method: "GET" },
+        policy,
+      }),
     ).resolves.toMatchObject({
       ok: false,
       errorCode: "proxy_not_allowed",
@@ -225,7 +239,12 @@ describe("ProxyRunner", () => {
     });
 
     await expect(
-      runProxyHttp(runner, { service: "example", input: { endpoint: "/items", method: "GET" }, policy }),
+      runProxyHttp(runner, {
+        owner: migratedOwnerId,
+        service: "example",
+        input: { endpoint: "/items", method: "GET" },
+        policy,
+      }),
     ).resolves.toMatchObject({
       ok: false,
       status: 403,
@@ -233,6 +252,7 @@ describe("ProxyRunner", () => {
     });
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         connectionName: "hidden",
         input: { endpoint: "/items", method: "GET" },
@@ -260,6 +280,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         connectionName: " work ",
         input: { endpoint: "/items", method: "GET" },
@@ -273,6 +294,7 @@ describe("ProxyRunner", () => {
     ).resolves.toMatchObject({ ok: true });
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         connectionName: "personal",
         input: { endpoint: "/items", method: "GET" },
@@ -312,6 +334,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         input: { endpoint: "/items", method: "GET" },
         policy: actionPolicy.createSnapshot(undefined, {
@@ -341,6 +364,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         input: { endpoint: "/items", method: "GET" },
         policy: actionPolicy.createSnapshot(undefined, {
@@ -365,6 +389,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         input: { endpoint: "/items", method: "GET" },
         policy: new ActionPolicyService({
@@ -388,6 +413,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         input: { endpoint: "https://evil.test/a", method: "GET" },
         policy: openPolicy,
@@ -419,7 +445,12 @@ describe("ProxyRunner", () => {
       "/http:/169.254.169.254/",
     ]) {
       await expect(
-        runProxyHttp(runner, { service: "example", input: { endpoint, method: "GET" }, policy: openPolicy }),
+        runProxyHttp(runner, {
+          owner: migratedOwnerId,
+          service: "example",
+          input: { endpoint, method: "GET" },
+          policy: openPolicy,
+        }),
       ).resolves.toMatchObject({
         ok: false,
         status: 400,
@@ -449,6 +480,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         connectionName: "work",
         input: { endpoint: "/items", method: "post", query: { limit: 1 } },
@@ -473,7 +505,7 @@ describe("ProxyRunner", () => {
         getCredential: expect.any(Function),
       }),
     );
-    expect(connections.resolveConnection).toHaveBeenCalledWith("example", "work", undefined);
+    expect(connections.resolveConnection).toHaveBeenCalledWith(migratedOwnerId, "example", "work", undefined);
   });
 
   it("threads the caller abort signal into the proxy execution context", async () => {
@@ -487,6 +519,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         input: { endpoint: "/items", method: "GET" },
         policy: openPolicy,
@@ -508,6 +541,7 @@ describe("ProxyRunner", () => {
     const runner = createRunner({ providerLoader: new TestProviderLoader(proxy) });
 
     await runProxyHttp(runner, {
+      owner: migratedOwnerId,
       service: "example",
       input: { endpoint: "/items", method: "GET" },
       policy: openPolicy,
@@ -529,6 +563,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         input: { endpoint: "/items", method: "GET" },
         policy: openPolicy,
@@ -561,6 +596,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         input: { endpoint: "/items", method: "GET" },
         policy: openPolicy,
@@ -587,6 +623,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         input: { endpoint: "/items", method: "HEAD" },
         policy: openPolicy,
@@ -613,6 +650,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         input: { endpoint: "/items", method: "GET", body: { ignored: true } },
         policy: openPolicy,
@@ -635,6 +673,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         input: { endpoint: "/items", method: "POST", [field]: "not-an-object" },
         policy: openPolicy,
@@ -657,6 +696,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         input: { endpoint: "/items", method: "GET" },
         policy: openPolicy,
@@ -683,6 +723,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         input: { endpoint: "/items", method: "GET" },
         policy: openPolicy,
@@ -710,6 +751,7 @@ describe("ProxyRunner", () => {
     });
 
     await runProxyHttp(runner, {
+      owner: migratedOwnerId,
       service: "example",
       input: { endpoint: "/items?access_token=secret", method: "GET" },
       policy: openPolicy,
@@ -740,6 +782,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         connectionName: "work",
         input: { endpoint: "/items", method: "GET" },
@@ -766,6 +809,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         input: { endpoint: "/items", method: "GET" },
         policy: openPolicy,
@@ -785,6 +829,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         input: { endpoint: "/items", method: "GET" },
         policy: openPolicy,
@@ -798,6 +843,7 @@ describe("ProxyRunner", () => {
     });
 
     const proxyResult = await runProxyHttp(runner, {
+      owner: migratedOwnerId,
       service: "example",
       input: { endpoint: "/items", method: "GET" },
       policy: openPolicy,
@@ -829,6 +875,7 @@ describe("ProxyRunner", () => {
 
     await expect(
       runProxyHttp(runner, {
+        owner: migratedOwnerId,
         service: "example",
         input: { endpoint: "/items", method: "GET" },
         policy: openPolicy,
@@ -875,7 +922,7 @@ function createConnections(
     getConnectionSummary: vi.fn(input.getConnectionSummary ?? (async () => summary)),
     resolveConnection: vi.fn(async () => ({
       source: "local",
-      summary: input.getConnectionSummary ? await input.getConnectionSummary("example") : summary,
+      summary: input.getConnectionSummary ? await input.getConnectionSummary(migratedOwnerId, "example") : summary,
       credential,
     })),
   } as unknown as ConnectionService;

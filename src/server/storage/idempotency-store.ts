@@ -1,7 +1,10 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
+import type { OwnerId } from "../../owner.ts";
 import type { RuntimeActionHttpResult } from "../api/runtime-api.ts";
 
-/** Values required to atomically claim one runtime-wide idempotency key. */
+/** Values required to atomically claim one idempotency key. Keys are separate per owner. */
 export interface IdempotencyClaimInput {
+  owner: OwnerId;
   keyHash: string;
   requestHash: string;
   claimId: string;
@@ -18,6 +21,7 @@ export type IdempotencyClaimResult =
 
 /** Values required to persist the response owned by a successful claim. */
 export interface CompleteIdempotencyInput {
+  owner: OwnerId;
   keyHash: string;
   requestHash: string;
   claimId: string;

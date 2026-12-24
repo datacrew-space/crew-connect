@@ -1,9 +1,11 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, expect, it } from "vitest";
+import { migratedOwnerId } from "../src/owner.ts";
 import { AesGcmSecretCodec } from "../src/server/secrets/secret-codec.ts";
 import { SqliteRuntimeDatabase } from "../src/server/storage/sqlite/runtime-store.ts";
 
@@ -23,7 +25,7 @@ it("runs the offline SQLite reset-instance command while retaining local encrypt
     baseUrl: "https://saas.example",
     apiKey: "remote-secret",
   });
-  const local = await database.connectionStore.set("local", "default", {
+  const local = await database.connectionStore.set(migratedOwnerId, "local", "default", {
     authType: "api_key",
     apiKey: "local-secret",
     values: {},
@@ -45,7 +47,7 @@ it("runs the offline SQLite reset-instance command while retaining local encrypt
   try {
     expect(await database.saasProjectStore.getInstanceId()).not.toBe(oldId);
     expect(await database.saasProjectStore.getProject()).toBeUndefined();
-    expect(await database.connectionStore.get("local", "default")).toEqual(local);
+    expect(await database.connectionStore.get(migratedOwnerId, "local", "default")).toEqual(local);
   } finally {
     database.close();
   }

@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { IConnectionStore, StoredLocalConnection } from "./connection-store.ts";
 import type { ProviderHttpDispatchOptions } from "./core/provider-http-dispatch.ts";
 import type { ResolvedCredential } from "./core/types.ts";
@@ -121,7 +122,7 @@ export class CredentialResolver {
     credential: OAuthCredential,
     refresher: IOAuthCredentialRefresher,
   ): Promise<OAuthCredential> {
-    const { id, revision, service, connectionName } = connection;
+    const { owner, id, revision, service, connectionName } = connection;
     let nextCredential: OAuthCredential;
     try {
       nextCredential = await withProviderHttpDispatchResult(
@@ -134,6 +135,7 @@ export class CredentialResolver {
         // The revision fence prevents a late refusal from marking a replacement authorization as expired.
         await this.store.updateCredential(
           {
+            owner,
             id,
             revision,
             service,
@@ -152,7 +154,7 @@ export class CredentialResolver {
     let target: StoredLocalConnection = { ...connection, source: "local", credential: nextCredential };
     for (let attempt = 0; attempt < OAUTH_REFRESH_PERSIST_ATTEMPTS; attempt++) {
       if (await this.store.updateCredential(target, true)) return target.credential as OAuthCredential;
-      const current = await this.store.get(service, connectionName);
+      const current = await this.store.get(owner, service, connectionName);
       if (
         current?.source === "saas" ||
         current?.id !== id ||

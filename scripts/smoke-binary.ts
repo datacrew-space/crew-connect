@@ -38,7 +38,7 @@ const requestTimeoutMs = 10_000;
 const shutdownTimeoutMs = 10_000;
 // Throwaway credentials for the server under test, generated per run.
 const adminToken = randomUUID();
-const runtimeToken = randomUUID();
+const staticRuntimeToken = randomUUID();
 const encryptionKey = randomUUID();
 
 /** The server binary with its captured output and exit state. */
@@ -129,15 +129,16 @@ const server = new ServerProcess({ binaryPath, dataDir, port, databaseUrl });
 try {
   await waitForHealth(server, baseUrl);
   const readyAt = performance.now();
+  const runtimeToken = await createRuntimeToken(baseUrl);
   await checkConsoleDisabled(baseUrl);
-  await checkProviders(baseUrl);
-  await checkActionSchema(baseUrl);
+  await checkProviders(baseUrl, runtimeToken);
+  await checkActionSchema(baseUrl, runtimeToken);
   if (lazyCatalogSchemas) {
     checkCatalogIndexUsed(server);
   }
-  await checkApps(baseUrl);
-  await checkProviderExecutor(baseUrl);
-  await checkMcp(baseUrl);
+  await checkApps(baseUrl, runtimeToken);
+  await checkProviderExecutor(baseUrl, runtimeToken);
+  await checkMcp(baseUrl, runtimeToken);
   await checkDocs(baseUrl);
   await checkDatabaseBackend(server, dataDir, databaseUrl);
   await checkPortConflictExit(binaryPath, port, databaseUrl);
@@ -186,7 +187,7 @@ function buildServerEnvironment(options: ServerProcessOptions): NodeJS.ProcessEn
   env.HOST = "127.0.0.1";
   env.OOMOL_CONNECT_DATA_DIR = options.dataDir;
   env.OOMOL_CONNECT_ADMIN_TOKEN = adminToken;
-  env.OOMOL_CONNECT_RUNTIME_TOKEN = runtimeToken;
+  env.OOMOL_CONNECT_RUNTIME_TOKEN = staticRuntimeToken;
   env.OOMOL_CONNECT_ENCRYPTION_KEY = encryptionKey;
   if (options.databaseUrl) {
     env.OOMOL_CONNECT_DATABASE_URL = options.databaseUrl;
@@ -261,8 +262,29 @@ async function checkConsoleDisabled(baseUrl: string): Promise<void> {
   assert(response.status === 404, `GET / returned ${response.status}; the Web Console is disabled`);
 }
 
-async function checkProviders(baseUrl: string): Promise<void> {
-  const data = await fetchEnvelopeData(baseUrl, "/v1/providers");
+/** A stored token has a connection owner, which the static environment token does not. */
+async function createRuntimeToken(baseUrl: string): Promise<string> {
+  const response = await fetch(`${baseUrl}/api/runtime-tokens`, {
+    method: "POST",
+    headers: { ...bearer(adminToken), "content-type": "application/json", "x-oo-connector-owner": "smoke" },
+    body: JSON.stringify({
+      name: "smoke",
+      allowedActions: ["*"],
+      blockedActions: [],
+      allowedProxies: [],
+      allowedConnections: [],
+    }),
+    signal: AbortSignal.timeout(requestTimeoutMs),
+  });
+  const body = await response.text();
+  assert(response.status === 200, `POST /api/runtime-tokens returned ${response.status}: ${body.slice(0, 300)}`);
+  const payload: unknown = JSON.parse(body);
+  assert(isRecord(payload) && typeof payload.token === "string", "POST /api/runtime-tokens returned no token");
+  return payload.token;
+}
+
+async function checkProviders(baseUrl: string, runtimeToken: string): Promise<void> {
+  const data = await fetchEnvelopeData(baseUrl, runtimeToken, "/v1/providers");
   assert(Array.isArray(data), "/v1/providers data is not an array");
   assert(data.length > 1000, `/v1/providers returned ${data.length} providers; expected more than 1000`);
   assert(
@@ -275,9 +297,9 @@ async function checkProviders(baseUrl: string): Promise<void> {
  * With OOMOL_CONNECT_CATALOG_LAZY_SCHEMAS the schemas are read from the embedded catalog file when the action is
  * requested, so one action detail proves that on-demand read; slack is already known to be in /v1/providers.
  */
-async function checkActionSchema(baseUrl: string): Promise<void> {
+async function checkActionSchema(baseUrl: string, runtimeToken: string): Promise<void> {
   const actionId = "slack.add_reaction";
-  const data = await fetchEnvelopeData(baseUrl, `/v1/actions/${actionId}`);
+  const data = await fetchEnvelopeData(baseUrl, runtimeToken, `/v1/actions/${actionId}`);
   assert(isRecord(data), `/v1/actions/${actionId} data is not an object`);
   assert(isRecord(data.inputSchema), `/v1/actions/${actionId} inputSchema is not an object`);
   assert(Object.keys(data.inputSchema).length > 0, `/v1/actions/${actionId} inputSchema is empty`);
@@ -296,8 +318,8 @@ function checkCatalogIndexUsed(server: ServerProcess): void {
   );
 }
 
-async function checkApps(baseUrl: string): Promise<void> {
-  const data = await fetchEnvelopeData(baseUrl, "/v1/apps");
+async function checkApps(baseUrl: string, runtimeToken: string): Promise<void> {
+  const data = await fetchEnvelopeData(baseUrl, runtimeToken, "/v1/apps");
   assert(Array.isArray(data), "/v1/apps data is not an array");
 }
 
@@ -308,10 +330,10 @@ async function checkApps(baseUrl: string): Promise<void> {
  * fixed answer. A chunk that fails to import surfaces as a 500 internal_error envelope (ActionRunner), never as 200.
  * The URL is checked structurally rather than as a literal so the provider's own serialization details stay its own.
  */
-async function checkProviderExecutor(baseUrl: string): Promise<void> {
+async function checkProviderExecutor(baseUrl: string, runtimeToken: string): Promise<void> {
   const actionId = "quickchart.build_chart_url";
   const chart = { type: "bar" };
-  const data = await fetchEnvelopeData(baseUrl, `/v1/actions/${actionId}`, {
+  const data = await fetchEnvelopeData(baseUrl, runtimeToken, `/v1/actions/${actionId}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ input: { chart } }),
@@ -331,7 +353,7 @@ async function checkProviderExecutor(baseUrl: string): Promise<void> {
  * inside the binary; the body is matched as text because the transport may frame the JSON-RPC result as SSE.
  * GET /mcp/tools then reads the tool summaries from the same module.
  */
-async function checkMcp(baseUrl: string): Promise<void> {
+async function checkMcp(baseUrl: string, runtimeToken: string): Promise<void> {
   const response = await fetch(`${baseUrl}/mcp`, {
     method: "POST",
     headers: {
@@ -392,7 +414,12 @@ function bearer(token: string): Record<string, string> {
 }
 
 /** Return `data` of a `{ success: true, data }` envelope. */
-async function fetchEnvelopeData(baseUrl: string, path: string, init: RequestInit = {}): Promise<unknown> {
+async function fetchEnvelopeData(
+  baseUrl: string,
+  runtimeToken: string,
+  path: string,
+  init: RequestInit = {},
+): Promise<unknown> {
   const method = init.method ?? "GET";
   const headers = new Headers(init.headers);
   headers.set("authorization", `Bearer ${runtimeToken}`);

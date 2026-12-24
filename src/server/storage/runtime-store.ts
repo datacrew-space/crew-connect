@@ -1,5 +1,7 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ActionPolicyDecision } from "../../core/action-policy.ts";
 import type { CredentialProfile } from "../../core/types.ts";
+import type { OwnerId } from "../../owner.ts";
 
 export const DEFAULT_RUN_LIMIT = 5_000;
 
@@ -9,6 +11,7 @@ export type RunLogCaller = "http" | "mcp" | "web";
  * One recent action run shown by the local runtime.
  */
 export interface RunLog {
+  owner: OwnerId;
   id: string;
   remoteExecutionId?: string;
   service: string;
@@ -76,6 +79,6 @@ export function decodeRunLogCursor(cursor: string | undefined): RunLogCursor | u
  */
 export interface IRunLogStore {
   add(run: RunLog): Promise<RunLogWriteResult>;
-  get(id: string): Promise<RunLog | undefined>;
-  list(input?: RunLogListInput): Promise<RunLogPage>;
+  get(owner: OwnerId, id: string): Promise<RunLog | undefined>;
+  list(owner: OwnerId, input?: RunLogListInput): Promise<RunLogPage>;
 }

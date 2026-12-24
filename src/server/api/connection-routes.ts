@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ConnectionService } from "../../connection-service.ts";
 import type { OAuthFlowService } from "../../oauth/oauth-flow-service.ts";
 import type { SaasOAuthService } from "../../saas/saas-oauth-service.ts";
@@ -10,6 +11,7 @@ import { OAuthFlowError } from "../../oauth/oauth-flow-service.ts";
 import { SaasError } from "../../saas/saas-client.ts";
 import { hasAdminBearer } from "./auth.ts";
 import { readJsonBody, HttpRequestError } from "./http-utils.ts";
+import { readRequestOwner } from "./request-owner.ts";
 import {
   connectionManagementFailure,
   serializeManagedConnection,
@@ -26,8 +28,6 @@ interface ConnectionRoutesOptions {
 /** Personal connection management. Authentication runs in the parent app. */
 export function createConnectionRoutes({ connections, oauthFlow, saasOAuth }: ConnectionRoutesOptions): Hono {
   const app = new Hono();
-  // The local runtime has one administrator principal, including its bearer and browser sessions.
-  const owner = "local-admin";
   app.onError((error, context) => {
     if (error instanceof SaasError) {
       if (error.retryAfter) context.header("Retry-After", error.retryAfter);
@@ -49,17 +49,20 @@ export function createConnectionRoutes({ connections, oauthFlow, saasOAuth }: Co
   });
   app.get("/connections", async (context) => {
     const { connectionStatusInput } = await import("./connection-input.ts");
+    const owner = readRequestOwner(context);
     const status = parseBody(connectionStatusInput, context.req.query("status"));
-    const apps = (await connections.listManagedConnections()).map(serializeManagedConnection);
+    const apps = (await connections.listManagedConnections(owner)).map(serializeManagedConnection);
     return writeRuntimeSuccess(context, status ? apps.filter((app) => app.status === status) : apps);
   });
   app.get("/connections/by-id/:appId", async (context) => {
+    const owner = readRequestOwner(context);
     return writeRuntimeSuccess(
       context,
-      serializeManagedConnection(await connections.getManagedConnection(context.req.param("appId"))),
+      serializeManagedConnection(await connections.getManagedConnection(owner, context.req.param("appId"))),
     );
   });
   app.get("/connection-requests/:connectionRequestId", async (context) => {
+    const owner = readRequestOwner(context);
     const id = context.req.param("connectionRequestId");
     const request =
       saasOAuth && hasAdminBearer(context)
@@ -77,8 +80,9 @@ export function createConnectionRoutes({ connections, oauthFlow, saasOAuth }: Co
     const path = reconnect ? "/connections/by-id/:appId/connect" : "/connections/:service/connect";
     app.post(path, async (context) => {
       const { oauthConnectionInput } = await import("./connection-input.ts");
+      const owner = readRequestOwner(context);
       const input = parseBody(oauthConnectionInput, await readJsonBody(context));
-      const target = reconnect ? await connections.getStoredConnection(context.req.param("appId")!) : undefined;
+      const target = reconnect ? await connections.getStoredConnection(owner, context.req.param("appId")!) : undefined;
       return writeRuntimeSuccess(
         context,
         await oauthFlow.startConnectionRequest({
@@ -93,8 +97,11 @@ export function createConnectionRoutes({ connections, oauthFlow, saasOAuth }: Co
     for (const authType of ["api-key", "custom-credential"]) {
       app.post(`${path}/${authType}`, async (context) => {
         const { apiKeyConnectionInput, customConnectionInput } = await import("./connection-input.ts");
+        const owner = readRequestOwner(context);
         const body = await readJsonBody(context);
-        const target = reconnect ? await connections.getStoredConnection(context.req.param("appId")!) : undefined;
+        const target = reconnect
+          ? await connections.getStoredConnection(owner, context.req.param("appId")!)
+          : undefined;
         if (
           target &&
           (target.source === "saas" ||
@@ -104,6 +111,7 @@ export function createConnectionRoutes({ connections, oauthFlow, saasOAuth }: Co
         }
         const service = target?.service ?? context.req.param("service")!;
         const options = {
+          owner,
           connectionName: target?.connectionName ?? crypto.randomUUID(),
           expectedConnection: target,
           signal: context.req.raw.signal,
@@ -126,7 +134,7 @@ export function createConnectionRoutes({ connections, oauthFlow, saasOAuth }: Co
         }
         return writeRuntimeSuccess(
           context,
-          serializeManagedConnection(await connections.getManagedConnection(summary.id)),
+          serializeManagedConnection(await connections.getManagedConnection(owner, summary.id)),
         );
       });
     }

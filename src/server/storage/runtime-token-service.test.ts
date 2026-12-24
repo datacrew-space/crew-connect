@@ -1,7 +1,9 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { TokenPolicy } from "../../core/action-policy.ts";
 import type { IRuntimeTokenStore, RuntimeTokenRecord } from "./runtime-token-service.ts";
 
 import { describe, expect, it, vi } from "vitest";
+import { migratedOwnerId } from "../../owner.ts";
 import { hashRuntimeToken, RuntimeTokenService } from "./runtime-token-service.ts";
 
 describe("RuntimeTokenService", () => {
@@ -25,6 +27,7 @@ describe("RuntimeTokenService", () => {
     const token = "oct_secret";
     const record = {
       id: "token-1",
+      owner: migratedOwnerId,
       name: "Issue bot",
       tokenHash: hashRuntimeToken(token),
       allowedActions: ["github.*"],
@@ -43,6 +46,7 @@ describe("RuntimeTokenService", () => {
     };
 
     await expect(new RuntimeTokenService(store).resolveToken(token)).resolves.toEqual({
+      owner: migratedOwnerId,
       allowedTriggers: [],
       tokenId: "token-1",
       allowedActions: ["github.*"],
@@ -59,6 +63,7 @@ describe("RuntimeTokenService", () => {
     const token = "oct_secret";
     const record = {
       id: "token-1",
+      owner: migratedOwnerId,
       name: "Issue bot",
       tokenHash: hashRuntimeToken(token),
       allowedActions: [],
@@ -80,6 +85,7 @@ describe("RuntimeTokenService", () => {
     const logger = { error: vi.fn(), info: vi.fn(), warn: vi.fn() };
 
     await expect(new RuntimeTokenService(store, logger).resolveToken(token)).resolves.toEqual({
+      owner: migratedOwnerId,
       allowedTriggers: [],
       tokenId: "token-1",
       allowedActions: [],
@@ -95,7 +101,7 @@ describe("RuntimeTokenService", () => {
 
   it("preserves allowedConnections across create, list, resolve, and update", async () => {
     const service = new RuntimeTokenService(new MemoryRuntimeTokenStore());
-    const created = await service.createToken("Issue bot", {
+    const created = await service.createToken(migratedOwnerId, "Issue bot", {
       allowedActions: ["github.*"],
       blockedActions: ["github.delete_repository"],
       allowedProxies: ["github"],
@@ -124,7 +130,10 @@ describe("RuntimeTokenService", () => {
   });
 
   it("defaults omitted allowedConnections to an unrestricted empty list", async () => {
-    const created = await new RuntimeTokenService(new MemoryRuntimeTokenStore()).createToken("Issue bot");
+    const created = await new RuntimeTokenService(new MemoryRuntimeTokenStore()).createToken(
+      migratedOwnerId,
+      "Issue bot",
+    );
     expect(created.record.allowedConnections).toEqual([]);
     expect(created.record).toMatchObject({
       allowedActions: [],

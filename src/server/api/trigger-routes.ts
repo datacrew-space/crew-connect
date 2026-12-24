@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CatalogStore } from "../../catalog-store.ts";
 import type { ActionPolicySnapshot } from "../../core/action-policy.ts";
 import type { TriggerMaintenance } from "../../triggers/maintenance.ts";
@@ -8,6 +9,7 @@ import { Hono } from "hono";
 import { optionalString } from "../../core/cast.ts";
 import { readRuntimeGrant } from "./auth.ts";
 import { HttpRequestError, readConnectionName as defaultReadConnectionName, readJsonBody } from "./http-utils.ts";
+import { readRequestOwner } from "./request-owner.ts";
 import { serializeRuntimeTriggerPermissions, writeRuntimeSuccess } from "./runtime-api.ts";
 
 export interface TriggerRoutesOptions {
@@ -37,10 +39,12 @@ export function createTriggerRoutes({
 
   app.post("/v1/providers/:service/triggers/:triggerId/execute", async (context) => {
     if (!triggers) throw new HttpRequestError("trigger_not_supported", "Trigger execution is unavailable.", 501);
+    const owner = readRequestOwner(context);
     const { readTriggerRequest } = await import("../../triggers/request.ts");
     const request = readTriggerRequest(await readJsonBody(context, 2 * 1024 * 1024));
     const signal = AbortSignal.any([context.req.raw.signal, AbortSignal.timeout(45_000)]);
     const result = await triggers.run({
+      owner,
       service: context.req.param("service")!,
       triggerId: context.req.param("triggerId")!,
       request,
@@ -53,19 +57,24 @@ export function createTriggerRoutes({
     return writeRuntimeSuccess(context, result);
   });
 
-  app.get("/api/trigger-subscriptions", async (context) => context.json((await triggerMaintenance?.list()) ?? []));
+  app.get("/api/trigger-subscriptions", async (context) => {
+    const owner = readRequestOwner(context);
+    return context.json((await triggerMaintenance?.list(owner)) ?? []);
+  });
 
   app.post("/api/trigger-subscriptions/:id/cancel", async (context) => {
+    const owner = readRequestOwner(context);
     if (!triggerMaintenance)
       throw new HttpRequestError("trigger_not_supported", "Trigger subscriptions are unavailable.", 501);
-    await triggerMaintenance.cancel(context.req.param("id"), context.req.raw.signal);
+    await triggerMaintenance.cancel(owner, context.req.param("id"), context.req.raw.signal);
     return context.json({ ok: true });
   });
 
   app.post("/api/trigger-subscriptions/:id/abandon", async (context) => {
+    const owner = readRequestOwner(context);
     if (!triggerMaintenance)
       throw new HttpRequestError("trigger_not_supported", "Trigger subscriptions are unavailable.", 501);
-    await triggerMaintenance.abandon(context.req.param("id"), context.req.raw.signal);
+    await triggerMaintenance.abandon(owner, context.req.param("id"), context.req.raw.signal);
     return context.json({ ok: true });
   });
 

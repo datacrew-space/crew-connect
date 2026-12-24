@@ -1,8 +1,12 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
+import type { OwnerId } from "../owner.ts";
 import type { JsonValue } from "./common/types.ts";
 export interface TriggerSubscription {
   mode: "webhook" | "resource" | "resource-set";
   id: string;
   tokenId: string;
+  /** Owner of the connection and of the token that created this subscription. */
+  ownerId: OwnerId;
   service: string;
   connectionId: string;
   triggerId: string;

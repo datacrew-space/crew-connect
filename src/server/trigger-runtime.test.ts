@@ -13,6 +13,7 @@ import { ConnectionService } from "../connection-service.ts";
 import { ActionPolicyService } from "../core/action-policy.ts";
 import { withProviderNetworkPolicy } from "../core/provider-network-policy.ts";
 import { isPrivateNetworkAccessAllowed } from "../core/request.ts";
+import { migratedOwnerId } from "../owner.ts";
 import { provider as feishu } from "../providers/feishu_app_bot/definition.ts";
 import { provider as github } from "../providers/github/definition.ts";
 import { provider as gmail } from "../providers/gmail/definition.ts";
@@ -24,6 +25,7 @@ import { provider as zoom } from "../providers/zoom/definition.ts";
 import { TriggerRunner } from "../triggers/trigger-runner.ts";
 import { createConnectApp } from "./connect-app.ts";
 import { TransitFileService } from "./files/transit-files.ts";
+import { actingForOwner } from "./owner-test-client.ts";
 import { PlainTextSecretCodec } from "./secrets/secret-codec-core.ts";
 import { RuntimeTokenService } from "./storage/runtime-token-service.ts";
 import { SqliteRuntimeDatabase } from "./storage/sqlite/runtime-store.ts";
@@ -138,10 +140,20 @@ beforeEach(async () => {
       },
     ]),
   );
-  const connection = await database.connectionStore.set("github", "work", credential("work-key", "work-account"));
+  const connection = await database.connectionStore.set(
+    migratedOwnerId,
+    "github",
+    "work",
+    credential("work-key", "work-account"),
+  );
   connectionId = connection.id;
-  await database.connectionStore.set("github", "default", credential("default-key", "default-account"));
-  const created = await new RuntimeTokenService(database.runtimeTokenStore).createToken("Open Flow", {
+  await database.connectionStore.set(
+    migratedOwnerId,
+    "github",
+    "default",
+    credential("default-key", "default-account"),
+  );
+  const created = await new RuntimeTokenService(database.runtimeTokenStore).createToken(migratedOwnerId, "Open Flow", {
     allowedActions: [],
     blockedActions: ["*"],
     allowedProxies: [],
@@ -182,6 +194,7 @@ beforeEach(async () => {
     actionPolicy: new ActionPolicyService(),
     serveDocumentation: false,
   });
+  actingForOwner(connector.app);
 });
 
 afterEach(async () => {
@@ -244,7 +257,7 @@ describe("Trigger runtime HTTP boundary", () => {
       profile: credential("unused", "work-account").profile,
       metadata: { providerAccountVerified: true },
     };
-    await store.set("github", "work", oauth);
+    await store.set(migratedOwnerId, "github", "work", oauth);
     const catalog = createCatalogStore([github]);
     const providerHttpDispatch = { beforeAttempt: () => ({ allow: true as const }) };
     const connections = new ConnectionService({
@@ -265,11 +278,13 @@ describe("Trigger runtime HTTP boundary", () => {
     });
     await expect(
       runner.run({
+        owner: migratedOwnerId,
         service: "github",
         triggerId: "github.on_repo_event",
         connectionId,
         policy: new ActionPolicyService().createSnapshot(),
         grant: {
+          owner: migratedOwnerId,
           tokenId,
           allowedActions: [],
           blockedActions: [],
@@ -345,7 +360,7 @@ describe("Trigger runtime HTTP boundary", () => {
   });
 
   it("defaults legacy tokens to no Trigger grant and rejects caller-supplied grants and stateful environment tokens", async () => {
-    const legacy = await new RuntimeTokenService(database.runtimeTokenStore).createToken("Legacy", {
+    const legacy = await new RuntimeTokenService(database.runtimeTokenStore).createToken(migratedOwnerId, "Legacy", {
       allowedActions: ["*"],
       blockedActions: [],
       allowedProxies: ["*"],
@@ -357,7 +372,12 @@ describe("Trigger runtime HTTP boundary", () => {
   });
 
   it("reads Gmail and Linear options without a proxy grant and rejects malformed checkpoints", async () => {
-    const mail = await database.connectionStore.set("gmail", "work", credential("mail-key", "mail-user"));
+    const mail = await database.connectionStore.set(
+      migratedOwnerId,
+      "gmail",
+      "work",
+      credential("mail-key", "mail-user"),
+    );
     const result = await request(
       { operation: "read", config: {}, checkpoint: null },
       token,
@@ -375,7 +395,12 @@ describe("Trigger runtime HTTP boundary", () => {
       "gmail.on_message_received",
     );
     expect(invalid.status).toBe(400);
-    const workspace = await database.connectionStore.set("linear", "work", credential("linear-key", "workspace"));
+    const workspace = await database.connectionStore.set(
+      migratedOwnerId,
+      "linear",
+      "work",
+      credential("linear-key", "workspace"),
+    );
     const options = await request(
       { operation: "options", config: {}, field: "teamId" },
       token,
@@ -395,7 +420,7 @@ describe("Trigger runtime HTTP boundary", () => {
     const id = await subscription();
     expect(hooks).toHaveLength(1);
     expect((await request(reconcile({ endpointUrl: "https://another.example/hook" }))).status).toBe(409);
-    const other = await new RuntimeTokenService(database.runtimeTokenStore).createToken("Other", {
+    const other = await new RuntimeTokenService(database.runtimeTokenStore).createToken(migratedOwnerId, "Other", {
       allowedActions: [],
       blockedActions: ["*"],
       allowedProxies: [],
@@ -466,25 +491,31 @@ describe("Trigger runtime HTTP boundary", () => {
     vi.spyOn(Date, "now").mockReturnValue(maintenanceNow);
     await connector.triggerMaintenance.run();
     expect((await database.triggerStore.getFlowTrigger(id))?.status).toBe("deleting");
-    await expect(database.connectionStore.delete("github", "work")).rejects.toMatchObject({
+    await expect(database.connectionStore.delete(migratedOwnerId, "github", "work")).rejects.toMatchObject({
       code: "connection_has_subscriptions",
     });
-    const recovered = await database.connectionStore.set("github", "work", credential("renewed-key", "work-account"));
+    const recovered = await database.connectionStore.set(
+      migratedOwnerId,
+      "github",
+      "work",
+      credential("renewed-key", "work-account"),
+    );
     expect(recovered.id).toBe(connectionId);
-    await connector.triggerMaintenance.cancel(id, new AbortController().signal).catch(() => undefined);
+    await connector.triggerMaintenance.cancel(migratedOwnerId, id, new AbortController().signal).catch(() => undefined);
     expect(calls.at(-1)?.key).toBe("renewed-key");
     const abandoned = await connector.app.request(`/api/trigger-subscriptions/${encodeURIComponent(id)}/abandon`, {
       method: "POST",
       headers: { authorization: "Bearer admin" },
     });
     expect(abandoned.status).toBe(200);
-    await database.connectionStore.delete("github", "work");
+    await database.connectionStore.delete(migratedOwnerId, "github", "work");
     expect((await database.triggerStore.getFlowTrigger(id))?.status).toBe("abandoned");
     expect(hooks).toHaveLength(1);
   });
 
   it("executes shared source initialization and preparation through the authenticated runtime endpoint", async () => {
     const app = await database.connectionStore.set(
+      migratedOwnerId,
       "feishu_app_bot",
       "source",
       credential("feishu-key", "cli_verified"),
@@ -556,7 +587,7 @@ describe("Trigger runtime HTTP boundary", () => {
       status: "active",
       subscription: { hookId: "managed" },
     });
-    await connector.triggerMaintenance.cancel(record!.id, new AbortController().signal);
+    await connector.triggerMaintenance.cancel(migratedOwnerId, record!.id, new AbortController().signal);
     expect((await database.triggerStore.getFlowTrigger(record!.id))?.status).toBe("deleted");
     expect(reconcileResource).toHaveBeenCalledTimes(2);
     expect(reconcileResource.mock.calls[1]![0].active).toBe(false);
@@ -564,7 +595,12 @@ describe("Trigger runtime HTTP boundary", () => {
   });
 
   it("shares Feishu resources per account and cleans only after the final owner's demand is released", async () => {
-    const app = await database.connectionStore.set("feishu_app_bot", "work", credential("feishu-key", "cli_verified"));
+    const app = await database.connectionStore.set(
+      migratedOwnerId,
+      "feishu_app_bot",
+      "work",
+      credential("feishu-key", "cli_verified"),
+    );
     const body = {
       operation: "resource",
       config: {
@@ -604,19 +640,29 @@ describe("Trigger runtime HTTP boundary", () => {
   });
 
   it.each(["release", "abandon"])("shares Feishu demand across aliases and tokens through $0", async (mode) => {
-    const first = await database.connectionStore.set("feishu_app_bot", "first", credential("first-key", "cli_shared"));
+    const first = await database.connectionStore.set(
+      migratedOwnerId,
+      "feishu_app_bot",
+      "first",
+      credential("first-key", "cli_shared"),
+    );
     const second = await database.connectionStore.set(
+      migratedOwnerId,
       "feishu_app_bot",
       "second",
       credential("second-key", "cli_shared"),
     );
-    const other = await new RuntimeTokenService(database.runtimeTokenStore).createToken("Second owner", {
-      allowedActions: [],
-      blockedActions: ["*"],
-      allowedProxies: [],
-      allowedTriggers: ["feishu_app_bot.on_event"],
-      allowedConnections: [second.id],
-    });
+    const other = await new RuntimeTokenService(database.runtimeTokenStore).createToken(
+      migratedOwnerId,
+      "Second owner",
+      {
+        allowedActions: [],
+        blockedActions: ["*"],
+        allowedProxies: [],
+        allowedTriggers: ["feishu_app_bot.on_event"],
+        allowedConnections: [second.id],
+      },
+    );
     const body = {
       operation: "resource",
       config: {
@@ -638,19 +684,26 @@ describe("Trigger runtime HTTP boundary", () => {
     expect(new Set(consumers.map((record) => record.tokenId))).toEqual(new Set([tokenId, other.record.id]));
     if (mode === "abandon") {
       await connector.triggerMaintenance.abandon(
+        migratedOwnerId,
         consumers.find((record) => record.connectionId === first.id)!.id,
         new AbortController().signal,
       );
     } else expect((await execute(first.id, token, false)).status).toBe(200);
     expect(calls.filter((call) => call.request.method === "DELETE")).toHaveLength(0);
-    await database.connectionStore.delete("feishu_app_bot", "first");
+    await database.connectionStore.delete(migratedOwnerId, "feishu_app_bot", "first");
     expect((await execute(second.id, other.token, false)).status).toBe(200);
     expect(calls.filter((call) => call.request.method === "DELETE")).toMatchObject([{ key: "second-key" }]);
   });
 
   it("keeps the same Feishu resource separate for different provider accounts", async () => {
-    const first = await database.connectionStore.set("feishu_app_bot", "first", credential("first-key", "cli_first"));
+    const first = await database.connectionStore.set(
+      migratedOwnerId,
+      "feishu_app_bot",
+      "first",
+      credential("first-key", "cli_first"),
+    );
     const second = await database.connectionStore.set(
+      migratedOwnerId,
       "feishu_app_bot",
       "second",
       credential("second-key", "cli_second"),
@@ -676,7 +729,12 @@ describe("Trigger runtime HTTP boundary", () => {
   });
 
   it("rebuilds a released Feishu binding after same-account reauthorization with the current revision", async () => {
-    const first = await database.connectionStore.set("feishu_app_bot", "work", credential("old-key", "cli_verified"));
+    const first = await database.connectionStore.set(
+      migratedOwnerId,
+      "feishu_app_bot",
+      "work",
+      credential("old-key", "cli_verified"),
+    );
     const body = {
       operation: "resource",
       config: {
@@ -690,7 +748,12 @@ describe("Trigger runtime HTTP boundary", () => {
     const execute = (input: unknown) => request(input, token, first.id, "feishu_app_bot", "feishu_app_bot.on_event");
     expect((await execute(body)).status).toBe(200);
     expect((await execute({ ...body, active: false })).status).toBe(200);
-    const renewed = await database.connectionStore.set("feishu_app_bot", "work", credential("new-key", "cli_verified"));
+    const renewed = await database.connectionStore.set(
+      migratedOwnerId,
+      "feishu_app_bot",
+      "work",
+      credential("new-key", "cli_verified"),
+    );
     expect(renewed.id).toBe(first.id);
     expect(renewed.revision).not.toBe(first.revision);
     const rebuilt = {
@@ -715,7 +778,7 @@ it.each([
   [["cloud_recording:read:recording"], 200],
   [["cloud_recording:read:recording:admin"], 200],
 ])("checks Zoom recording scopes before executing a source operation: %j", async (scopes, status) => {
-  const connection = await database.connectionStore.set("zoom", "work", {
+  const connection = await database.connectionStore.set(migratedOwnerId, "zoom", "work", {
     authType: "oauth2",
     accessToken: "zoom-token",
     tokenType: "Bearer",
@@ -758,6 +821,7 @@ it("requires a persistent runtime token for shared source deliveries", async () 
   });
   await expect(
     runner.run({
+      owner: migratedOwnerId,
       service: "feishu_app_bot",
       triggerId: "feishu_app_bot.on_event",
       policy: new ActionPolicyService().createSnapshot(),
@@ -784,7 +848,7 @@ it.each([
 ])(
   "uses a matching Jira client fallback without mixing OAuth applications: %s %s",
   async (secret, configuredId, accepted) => {
-    const connection = await database.connectionStore.set("jira", "work", {
+    const connection = await database.connectionStore.set(migratedOwnerId, "jira", "work", {
       authType: "oauth2",
       accessToken: "jira-token",
       tokenType: "Bearer",
@@ -811,6 +875,7 @@ it.each([
       }),
     });
     const result = runner.run({
+      owner: migratedOwnerId,
       service: "jira",
       triggerId: "jira.on_issue_event",
       connectionId: connection.id,

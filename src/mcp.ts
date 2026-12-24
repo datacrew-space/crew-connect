@@ -1,8 +1,10 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CatalogStore, RuntimeActionDefinition, RuntimeActionSummary } from "./catalog-store.ts";
 import type { ConnectionService, ConnectionSummary } from "./connection-service.ts";
 import type { ActionPolicyDecision, ActionPolicySnapshot } from "./core/action-policy.ts";
 import type { ActionSearchIndexProvider } from "./core/action-search.ts";
 import type { AuthType, CredentialProfile, JsonSchema } from "./core/types.ts";
+import type { OwnerId } from "./owner.ts";
 import type { ActionRunner, ActionRunResult } from "./server/actions/action-runner.ts";
 import type { RuntimeGrant } from "./server/storage/runtime-token-service.ts";
 import type { CallToolResult } from "@modelcontextprotocol/server";
@@ -13,6 +15,7 @@ import { ConnectionError } from "./connection-error.ts";
 import { createActionSearchIndexProvider, searchActions as searchActionIndex } from "./core/action-search.ts";
 import { describeSchemaType, readSchemaProperties, readSchemaRequired } from "./core/json-schema.ts";
 import { renderActionMarkdown } from "./server/api/action-markdown.ts";
+import { ownerHeader } from "./server/api/request-owner.ts";
 
 /**
  * Dependencies required by the local MCP server.
@@ -23,6 +26,11 @@ export interface IMcpServerOptions {
   actions: ActionRunner;
   actionSearch?: ActionSearchIndexProvider;
   getPolicySnapshot(): Promise<ActionPolicySnapshot>;
+  /**
+   * Owner the tools act for, or undefined when the caller's credential has none. Without one, every tool
+   * that reads or uses a connection answers with an error.
+   */
+  owner: OwnerId | undefined;
   runtimeGrant?: RuntimeGrant;
   signal?: AbortSignal;
 }
@@ -189,6 +197,8 @@ export async function handleMcpRequest(request: Request, options: IMcpServerOpti
 }
 
 async function listConnections(options: IMcpServerOptions, service: string | undefined): Promise<ToolPayload> {
+  const { owner } = options;
+  if (owner === undefined) return ownerRequiredPayload();
   let policy: ActionPolicySnapshot;
   try {
     policy = await options.getPolicySnapshot();
@@ -197,8 +207,8 @@ async function listConnections(options: IMcpServerOptions, service: string | und
   }
   try {
     const connections = service
-      ? await options.connections.listConnectionsByService(service)
-      : await options.connections.listConnections();
+      ? await options.connections.listConnectionsByService(owner, service)
+      : await options.connections.listConnections(owner);
     return successPayload(
       connections
         .filter((connection) => connection.authType === "no_auth" || policy.evaluateConnection(connection.id).allowed)
@@ -210,6 +220,8 @@ async function listConnections(options: IMcpServerOptions, service: string | und
 }
 
 async function listApps(options: IMcpServerOptions, query: string | undefined): Promise<ToolPayload> {
+  const { owner } = options;
+  if (owner === undefined) return ownerRequiredPayload();
   let policy: ActionPolicySnapshot;
   try {
     policy = await options.getPolicySnapshot();
@@ -217,7 +229,7 @@ async function listApps(options: IMcpServerOptions, query: string | undefined): 
     return errorPayload("internal_error", "Runtime policy is unavailable.");
   }
   const normalized = query?.trim().toLowerCase();
-  const connections = (await options.connections.listConnections()).filter(
+  const connections = (await options.connections.listConnections(owner)).filter(
     (connection) => connection.authType === "no_auth" || policy.evaluateConnection(connection.id).allowed,
   );
   const defaultConnections = new Map(
@@ -251,6 +263,8 @@ async function searchActions(
   options: IMcpServerOptions,
   input: { query?: string; service?: string; limit: number },
 ): Promise<ToolPayload> {
+  const { owner } = options;
+  if (owner === undefined) return ownerRequiredPayload();
   let policy: ActionPolicySnapshot;
   try {
     policy = await options.getPolicySnapshot();
@@ -281,7 +295,7 @@ async function searchActions(
             describeActionCapability(
               action,
               policy,
-              await getSelectedConnectionSummary(options, action.service, undefined),
+              await getSelectedConnectionSummary(options, owner, action.service, undefined),
             ),
           ),
           inputSummary: summarizeInputSchema(definition.inputSchema),
@@ -311,6 +325,8 @@ async function getActionGuide(
   if (!action) {
     return errorPayload("unknown_action", `Unknown action: ${actionId}`);
   }
+  const { owner } = options;
+  if (owner === undefined) return ownerRequiredPayload();
 
   let policy: ActionPolicySnapshot;
   try {
@@ -319,7 +335,7 @@ async function getActionGuide(
     return errorPayload("internal_error", "Runtime policy is unavailable.");
   }
   try {
-    const connection = await getSelectedConnectionSummary(options, action.service, connectionName);
+    const connection = await getSelectedConnectionSummary(options, owner, action.service, connectionName);
     const connectionDecision = evaluateConnectionGrant(policy, connection);
     if (!connectionDecision.allowed) {
       return errorPayload(connectionDecision.code, connectionDecision.message);
@@ -349,6 +365,9 @@ async function executeAction(
     return errorPayload("unknown_action", `Unknown action: ${actionId}`);
   }
 
+  const { owner } = options;
+  if (owner === undefined) return ownerRequiredPayload();
+
   let policy: ActionPolicySnapshot;
   try {
     policy = await options.getPolicySnapshot();
@@ -357,7 +376,7 @@ async function executeAction(
   }
   if (connectionName && policy.evaluate(action).allowed) {
     try {
-      const connection = await getSelectedConnectionSummary(options, action.service, connectionName);
+      const connection = await getSelectedConnectionSummary(options, owner, action.service, connectionName);
       const connectionDecision = evaluateConnectionGrant(policy, connection);
       if (!connectionDecision.allowed) {
         return errorPayload(connectionDecision.code, connectionDecision.message);
@@ -367,6 +386,7 @@ async function executeAction(
     }
   }
   const run = await options.actions.run({
+    owner,
     actionId,
     input,
     caller: "mcp",
@@ -458,10 +478,11 @@ function summarizeActionCapability(capability: ActionCapability): ActionCapabili
 
 async function getSelectedConnectionSummary(
   options: IMcpServerOptions,
+  owner: OwnerId,
   service: string,
   connectionName: string | undefined,
 ): Promise<ConnectionSummary | undefined> {
-  const connection = await options.connections.getConnectionSummary(service, connectionName);
+  const connection = await options.connections.getConnectionSummary(owner, service, connectionName);
   if (connectionName && connection?.virtual && !connection.default) {
     throw new ConnectionError("connection_not_found", `${service} connection not found: ${connection.connectionName}.`);
   }
@@ -505,6 +526,13 @@ function errorPayload(code: string, message: string): ToolPayload {
     ok: false,
     error: { code, message },
   };
+}
+
+function ownerRequiredPayload(): ToolPayload {
+  return errorPayload(
+    "connection_owner_required",
+    `This credential has no connection owner. Use a stored runtime token, or send ${ownerHeader} as an administrator.`,
+  );
 }
 
 function connectionErrorPayload(error: unknown, policy: ActionPolicySnapshot): ToolPayload {

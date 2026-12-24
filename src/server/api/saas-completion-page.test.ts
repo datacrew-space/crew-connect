@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import { renderSaasCompletionPage } from "./saas-completion-page.ts";
@@ -29,7 +30,7 @@ async function complete(status: string, authenticated = true, language = "en", r
     navigator: { languages: ["en"] },
     localStorage: { getItem: () => language },
     location: {
-      href: "https://connect.example/oauth/saas/complete?request=request-1",
+      href: "https://connect.example/oauth/saas/complete?request=request-1&owner=local-admin",
       origin: "https://connect.example",
       assign,
     },
@@ -49,7 +50,11 @@ it("shows completion after protected synchronization and notifies only the same-
     expect.objectContaining({
       method: "POST",
       credentials: "same-origin",
-      headers: { "Content-Type": "application/json", "X-OpenConnector-Request": "sync" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-OpenConnector-Request": "sync",
+        "x-oo-connector-owner": "local-admin",
+      },
     }),
   );
   expect(result.elements.title!.textContent).toBe("Connection complete");

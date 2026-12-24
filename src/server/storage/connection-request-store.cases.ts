@@ -1,8 +1,10 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ResolvedCredential } from "../../core/types.ts";
 import type { PendingConnectionRequest } from "./connection-request-store.ts";
 import type { RuntimeDatabase } from "./runtime-database.ts";
 
 import { describe, expect, it } from "vitest";
+import { migratedOwnerId, parseOwnerId } from "../../owner.ts";
 
 const credential: Extract<ResolvedCredential, { authType: "api_key" }> = {
   authType: "api_key",
@@ -12,7 +14,7 @@ const credential: Extract<ResolvedCredential, { authType: "api_key" }> = {
   metadata: {},
 };
 
-function pending(owner = "admin"): PendingConnectionRequest {
+function pending(owner = migratedOwnerId): PendingConnectionRequest {
   return {
     connectionRequestId: crypto.randomUUID(),
     state: crypto.randomUUID(),
@@ -32,7 +34,7 @@ export function connectionRequestStoreTests(getDatabase: () => RuntimeDatabase):
       const { connectionRequestStore: requests } = getDatabase();
       const request = pending();
       await requests.create(request);
-      expect(await requests.get(request.connectionRequestId, "other")).toBeUndefined();
+      expect(await requests.get(request.connectionRequestId, parseOwnerId("other")!)).toBeUndefined();
       const claims = await Promise.all([requests.claim(request.state), requests.claim(request.state)]);
       expect(claims.filter(Boolean)).toHaveLength(1);
       expect(claims.find(Boolean)).toEqual(request);
@@ -71,12 +73,14 @@ export function connectionRequestStoreTests(getDatabase: () => RuntimeDatabase):
         status: "connected",
         appId: id,
       });
-      expect((await database.connectionStore.list()).filter((connection) => connection.id === id)).toHaveLength(1);
+      expect(
+        (await database.connectionStore.list(migratedOwnerId)).filter((connection) => connection.id === id),
+      ).toHaveLength(1);
     });
 
     it("retains the original credential when reconnect races with a replacement", async () => {
       const database = getDatabase();
-      const original = await database.connectionStore.set("example", crypto.randomUUID(), credential);
+      const original = await database.connectionStore.set(migratedOwnerId, "example", crypto.randomUUID(), credential);
       const request = {
         ...pending(),
         connectionName: original.connectionName,
@@ -87,9 +91,9 @@ export function connectionRequestStoreTests(getDatabase: () => RuntimeDatabase):
       const replacement: ResolvedCredential = { ...credential, apiKey: "replacement" };
       await database.connectionStore.updateCredential({ ...original, credential: replacement });
       expect(await database.connectionRequestStore.complete(request, credential)).toBeUndefined();
-      expect((await database.connectionStore.get(original.service, original.connectionName))?.credential).toEqual(
-        replacement,
-      );
+      expect(
+        (await database.connectionStore.get(migratedOwnerId, original.service, original.connectionName))?.credential,
+      ).toEqual(replacement);
       expect(await database.connectionRequestStore.get(request.connectionRequestId, request.owner)).toMatchObject({
         status: "initiated",
         appId: null,
@@ -103,7 +107,9 @@ export function connectionRequestStoreTests(getDatabase: () => RuntimeDatabase):
       await database.connectionRequestStore.claim(request.state);
       await database.connectionRequestStore.fail(request.connectionRequestId, "provider_error", "Failed");
       expect(await database.connectionRequestStore.complete(request, credential)).toBeUndefined();
-      expect(await database.connectionStore.get(request.service, request.connectionName!)).toBeUndefined();
+      expect(
+        await database.connectionStore.get(migratedOwnerId, request.service, request.connectionName!),
+      ).toBeUndefined();
     });
   });
 }

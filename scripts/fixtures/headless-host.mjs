@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import { createConnectorRuntime, getConnectorAssetDirectory } from "@oomol-lab/open-connector";
 import assert from "node:assert/strict";
 import { readdir } from "node:fs/promises";
@@ -38,7 +39,11 @@ try {
       return Response.json(hook ? [hook] : []);
     };
     try {
-      const adminHeaders = { authorization: "Bearer smoke-admin", "content-type": "application/json" };
+      const adminHeaders = {
+        authorization: "Bearer smoke-admin",
+        "content-type": "application/json",
+        "x-oo-connector-owner": "smoke",
+      };
       const connection = await runtime.fetch(
         new Request("https://host.example/v1/connections/github/connect/api-key", {
           method: "POST",

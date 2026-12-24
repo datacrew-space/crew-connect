@@ -1,5 +1,7 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CatalogStore } from "../../catalog-store.ts";
 import type { ActionPolicySnapshot } from "../../core/action-policy.ts";
+import type { OwnerId } from "../../owner.ts";
 import type { ActionRunner } from "../actions/action-runner.ts";
 import type { ProxyRunner } from "../proxy/proxy-runner.ts";
 import type { IIdempotencyStore } from "../storage/idempotency-store.ts";
@@ -20,6 +22,7 @@ import {
 } from "../actions/action-idempotency.ts";
 import { readRuntimeGrant } from "./auth.ts";
 import { HttpRequestError, readConnectionName, readJsonBody } from "./http-utils.ts";
+import { readRequestOwner } from "./request-owner.ts";
 import {
   mapConnectionErrorStatus,
   serializeProxyFailure,
@@ -50,6 +53,7 @@ export function createRuntimeExecutionRoutes({
   const app = new Hono();
 
   const executeRuntimeAction = async (
+    owner: OwnerId,
     actionId: string,
     input: unknown,
     connectionName: string | undefined,
@@ -60,6 +64,7 @@ export function createRuntimeExecutionRoutes({
   ): Promise<RuntimeActionHttpResult> => {
     try {
       const run = await actions.run({
+        owner,
         actionId,
         input,
         caller: "http",
@@ -103,6 +108,7 @@ export function createRuntimeExecutionRoutes({
       return writeRuntimeFailure(context, unknownActionFailure(actionId));
     }
 
+    const owner = readRequestOwner(context);
     const body = await readJsonBody(context);
     const input = body.input ?? {};
     const connectionName = readConnectionName(context, body);
@@ -123,6 +129,7 @@ export function createRuntimeExecutionRoutes({
       return writeRuntimeActionHttpResult(
         context,
         await executeRuntimeAction(
+          owner,
           actionId,
           input,
           connectionName,
@@ -147,6 +154,7 @@ export function createRuntimeExecutionRoutes({
       return writeRuntimeActionHttpResult(
         context,
         await executeRuntimeAction(
+          owner,
           actionId,
           input,
           connectionName,
@@ -182,6 +190,7 @@ export function createRuntimeExecutionRoutes({
     }
     const claimId = crypto.randomUUID();
     const claim = await idempotency.claim({
+      owner,
       keyHash,
       requestHash,
       claimId,
@@ -210,6 +219,7 @@ export function createRuntimeExecutionRoutes({
     }
 
     const result = await executeRuntimeAction(
+      owner,
       actionId,
       input,
       connectionName,
@@ -219,6 +229,7 @@ export function createRuntimeExecutionRoutes({
       connectionId,
     );
     const completed = await idempotency.complete({
+      owner,
       keyHash,
       requestHash,
       claimId,
@@ -233,6 +244,7 @@ export function createRuntimeExecutionRoutes({
   });
 
   app.post("/proxy/:service", async (context) => {
+    const owner = readRequestOwner(context);
     const service = context.req.param("service");
     let body: Record<string, unknown>;
     try {
@@ -262,6 +274,7 @@ export function createRuntimeExecutionRoutes({
       });
     }
     const result = await proxyRunner.run({
+      owner,
       service,
       input: body,
       connectionName: readConnectionName(context, body),
