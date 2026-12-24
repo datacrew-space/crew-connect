@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { IConnectionStore } from "../../../connection-store.ts";
 import type { TokenPolicy } from "../../../core/action-policy.ts";
 import type { RuntimeLogger } from "../../../core/types.ts";
@@ -7,6 +8,7 @@ import type {
   StoredMarketplaceConfig,
 } from "../../../marketplace/marketplace-service.ts";
 import type { IOAuthClientConfigStore, OAuthClientConfig } from "../../../oauth/oauth-client-config-service.ts";
+import type { OwnerId } from "../../../owner.ts";
 import type { ISecretCodec } from "../../secrets/secret-codec-core.ts";
 import type { RequestTransaction } from "../connection-request-store.ts";
 import type {
@@ -192,20 +194,15 @@ export class PostgresRuntimeDatabase implements RuntimeDatabase {
           await nextSecretCodec.encode(await this.secretCodec.decode(readString(row, "value"))),
           readString(row, "id"),
         ]);
-      const connectionRows = await client.query<RuntimeRow>("select service, connection_name, value from connections");
+      const connectionRows = await client.query<RuntimeRow>("select id, value from connections");
       const connections = await Promise.all(
         connectionRows.rows.map(async (row) => ({
-          service: readString(row, "service"),
-          connectionName: readString(row, "connection_name"),
+          id: readString(row, "id"),
           value: await nextSecretCodec.encode(await this.secretCodec.decode(readString(row, "value"))),
         })),
       );
       for (const connection of connections) {
-        await client.query("update connections set value = $1 where service = $2 and connection_name = $3", [
-          connection.value,
-          connection.service,
-          connection.connectionName,
-        ]);
+        await client.query("update connections set value = $1 where id = $2", [connection.value, connection.id]);
       }
 
       const configRows = await client.query<RuntimeRow>("select service, value from oauth_client_configs");
@@ -241,17 +238,19 @@ export class PostgresRuntimeDatabase implements RuntimeDatabase {
       }
 
       const responseRows = await client.query<RuntimeRow>(
-        "select key_hash, response_value from idempotency_records where response_value is not null",
+        "select owner, key_hash, response_value from idempotency_records where response_value is not null",
       );
       const responses = await Promise.all(
         responseRows.rows.map(async (row) => ({
+          owner: readString(row, "owner"),
           keyHash: readString(row, "key_hash"),
           value: await nextSecretCodec.encode(await this.secretCodec.decode(readString(row, "response_value"))),
         })),
       );
       for (const response of responses) {
-        await client.query("update idempotency_records set response_value = $1 where key_hash = $2", [
+        await client.query("update idempotency_records set response_value = $1 where owner = $2 and key_hash = $3", [
           response.value,
+          response.owner,
           response.keyHash,
         ]);
       }
@@ -366,7 +365,7 @@ class PostgresRuntimeTokenStore implements IRuntimeTokenStore {
         insert into runtime_tokens (
           ${runtimeTokenColumns}
         )
-        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
       `,
       [
         record.id,
@@ -379,6 +378,7 @@ class PostgresRuntimeTokenStore implements IRuntimeTokenStore {
         JSON.stringify(record.allowedTriggers ?? []),
         record.createdAt,
         record.lastUsedAt ?? null,
+        record.owner,
       ],
     );
   }
@@ -476,21 +476,21 @@ class PostgresIdempotencyStore implements IIdempotencyStore {
       const inserted = await client.query(
         `
           insert into idempotency_records (
-            key_hash, claim_id, request_hash, state, response_value, created_at, expires_at
+            owner, key_hash, claim_id, request_hash, state, response_value, created_at, expires_at
           )
-          values ($1, $2, $3, 'in_progress', null, $4, $5)
-          on conflict(key_hash) do nothing
+          values ($1, $2, $3, $4, 'in_progress', null, $5, $6)
+          on conflict(owner, key_hash) do nothing
           returning key_hash
         `,
-        [input.keyHash, input.claimId, input.requestHash, input.now, input.expiresAt],
+        [input.owner, input.keyHash, input.claimId, input.requestHash, input.now, input.expiresAt],
       );
       if ((inserted.rowCount ?? 0) > 0) {
         return { kind: "acquired" } as const;
       }
 
       const existing = await client.query<RuntimeRow>(
-        "select request_hash, state, response_value from idempotency_records where key_hash = $1",
-        [input.keyHash],
+        "select request_hash, state, response_value from idempotency_records where owner = $1 and key_hash = $2",
+        [input.owner, input.keyHash],
       );
       return { kind: "existing", row: existing.rows[0]! } as const;
     });
@@ -521,6 +521,7 @@ class PostgresIdempotencyStore implements IIdempotencyStore {
         where key_hash = $3
           and claim_id = $4
           and request_hash = $5
+          and owner = $6
           and state = 'in_progress'
       `,
       [
@@ -529,6 +530,7 @@ class PostgresIdempotencyStore implements IIdempotencyStore {
         input.keyHash,
         input.claimId,
         input.requestHash,
+        input.owner,
       ],
     );
     return (result.rowCount ?? 0) > 0;
@@ -547,8 +549,8 @@ class PostgresRunLogStore implements IRunLogStore {
   async add(run: RunLog): Promise<RunLogWriteResult> {
     await this.pool.query(
       `
-        insert into runs (id, service, action_id, caller, started_at, completed_at, ok, value)
-        values ($1, $2, $3, $4, $5, $6, $7, $8)
+        insert into runs (owner, id, service, action_id, caller, started_at, completed_at, ok, value)
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         on conflict(id) do update set
           service = excluded.service,
           action_id = excluded.action_id,
@@ -559,6 +561,7 @@ class PostgresRunLogStore implements IRunLogStore {
           value = excluded.value
       `,
       [
+        run.owner,
         run.id,
         run.service,
         run.actionId,
@@ -588,14 +591,18 @@ class PostgresRunLogStore implements IRunLogStore {
     }
   }
 
-  async get(id: string): Promise<RunLog | undefined> {
-    const result = await this.pool.query<RuntimeRow>("select service, value from runs where id = $1", [id]);
+  async get(owner: OwnerId, id: string): Promise<RunLog | undefined> {
+    const result = await this.pool.query<RuntimeRow>(
+      "select service, owner, value from runs where owner = $1 and id = $2",
+      [owner, id],
+    );
     const row = result.rows[0];
     return row ? readRunLogRow(row) : undefined;
   }
 
-  async list(input: RunLogListInput = {}): Promise<RunLogPage> {
+  async list(owner: OwnerId, input: RunLogListInput = {}): Promise<RunLogPage> {
     return listRunLogs(
+      owner,
       input,
       this.limit,
       (position) => `$${position}`,

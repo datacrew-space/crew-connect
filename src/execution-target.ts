@@ -1,8 +1,10 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ConnectionService, ConnectionSummary, ManagedConnectionSummary } from "./connection-service.ts";
 import type { SaasConnectionReference } from "./connection-store.ts";
 import type { ActionPolicySnapshot } from "./core/action-policy.ts";
 import type { ExecutionContext } from "./core/types.ts";
 import type { MarketplaceService } from "./marketplace/marketplace-service.ts";
+import type { OwnerId } from "./owner.ts";
 
 import { ConnectionError } from "./connection-error.ts";
 import { connectionExecutionError, ExecutionError, ExecutionPolicyError } from "./core/execution-error.ts";
@@ -14,6 +16,7 @@ export type ExecutionTarget =
 
 interface ResolveExecutionTargetInput {
   connections: Pick<ConnectionService, "getConnectionSummary" | "resolveConnection">;
+  owner: OwnerId;
   service: string;
   connectionName?: string;
   connectionId?: string;
@@ -41,6 +44,7 @@ export async function resolveExecutionTarget(input: ResolveExecutionTargetInput)
   try {
     input.signal?.throwIfAborted();
     const summary = await input.connections.getConnectionSummary(
+      input.owner,
       input.service,
       input.connectionName,
       input.connectionId,
@@ -48,6 +52,7 @@ export async function resolveExecutionTarget(input: ResolveExecutionTargetInput)
     input.signal?.throwIfAborted();
     authorize(summary);
     const connection = await input.connections.resolveConnection(
+      input.owner,
       input.service,
       input.connectionName,
       input.connectionId,

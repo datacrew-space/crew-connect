@@ -85,6 +85,7 @@ Start authorization:
 
 ```bash
 curl -s -X POST http://localhost:3000/api/oauth/authorizations \
+  -H 'x-oo-connector-owner: local-admin' \
   -H 'content-type: application/json' \
   -d '{"service":"instagram"}'
 ```
@@ -94,7 +95,8 @@ registered callback. Confirm that the stored connection identifies the Instagram
 username and professional-account ID:
 
 ```bash
-curl -s http://localhost:3000/api/connections
+curl -s http://localhost:3000/api/connections \
+  -H 'x-oo-connector-owner: local-admin'
 ```
 
 Meta first returns a short-lived token, normally valid for about one hour. OpenConnector exchanges

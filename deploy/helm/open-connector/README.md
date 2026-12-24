@@ -11,11 +11,11 @@ The chart defaults mirror `docker compose up`. The required inputs are an admin 
 
 ```bash
 # 1. Try it locally (mirrors `docker compose up`)
-RUNTIME_TOKEN="$(openssl rand -hex 24)"
+ADMIN_TOKEN="$(openssl rand -hex 24)"
 helm install open-connector ./deploy/helm/open-connector \
   --set secret.encryptionKey="$(openssl rand -hex 32)" \
-  --set secret.adminToken="$(openssl rand -hex 24)" \
-  --set secret.runtimeToken="$RUNTIME_TOKEN" \
+  --set secret.adminToken="$ADMIN_TOKEN" \
+  --set secret.runtimeToken="$(openssl rand -hex 24)" \
   --namespace open-connector --create-namespace
 
 # 2. Port-forward and verify
@@ -23,9 +23,10 @@ kubectl -n open-connector port-forward svc/open-connector 3000:3000
 curl -s http://localhost:3000/health
 # -> {"ok":true}
 
-# 3. Smoke-test a no-auth Action
+# 3. Smoke-test a no-auth Action. The admin token names the owner to act for; the static runtime token has none.
 curl -s -X POST http://localhost:3000/v1/actions/hackernews.get_top_stories \
-  -H "authorization: Bearer $RUNTIME_TOKEN" \
+  -H "authorization: Bearer $ADMIN_TOKEN" \
+  -H 'x-oo-connector-owner: local-admin' \
   -H 'content-type: application/json' \
   -d '{"input":{}}'
 ```

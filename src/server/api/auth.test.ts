@@ -1,5 +1,7 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
+import { migratedOwnerId } from "../../owner.ts";
 import { createLocalAuthMiddleware } from "./auth.ts";
 
 describe("createLocalAuthMiddleware", () => {
@@ -14,7 +16,7 @@ describe("createLocalAuthMiddleware", () => {
         hasRuntimeTokens: async () => active,
         resolveRuntimeToken: async (token) =>
           active && token === "oct_valid"
-            ? { tokenId: "token-1", allowedActions: [], blockedActions: [], allowedProxies: [] }
+            ? { owner: migratedOwnerId, tokenId: "token-1", allowedActions: [], blockedActions: [], allowedProxies: [] }
             : undefined,
       }),
     );
@@ -35,7 +37,7 @@ describe("createLocalAuthMiddleware", () => {
       createLocalAuthMiddleware({
         resolveRuntimeToken: async (token) =>
           token === "runtime-token"
-            ? { tokenId: "token-1", allowedActions: [], blockedActions: [], allowedProxies: [] }
+            ? { owner: migratedOwnerId, tokenId: "token-1", allowedActions: [], blockedActions: [], allowedProxies: [] }
             : undefined,
       }),
     );
@@ -63,7 +65,7 @@ describe("createLocalAuthMiddleware", () => {
         hasRuntimeTokens: async () => true,
         resolveRuntimeToken: async (token) =>
           token === "oct_valid"
-            ? { tokenId: "token-1", allowedActions: [], blockedActions: [], allowedProxies: [] }
+            ? { owner: migratedOwnerId, tokenId: "token-1", allowedActions: [], blockedActions: [], allowedProxies: [] }
             : undefined,
       }),
     );
@@ -136,7 +138,7 @@ describe("createLocalAuthMiddleware", () => {
   it("resolves dynamic runtime tokens for a lowercase bearer scheme", async () => {
     const resolveRuntimeToken = vi.fn(async (token: string) =>
       token === "oct_valid"
-        ? { tokenId: "token-1", allowedActions: [], blockedActions: [], allowedProxies: [] }
+        ? { owner: migratedOwnerId, tokenId: "token-1", allowedActions: [], blockedActions: [], allowedProxies: [] }
         : undefined,
     );
     const app = new Hono();

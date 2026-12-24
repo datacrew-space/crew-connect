@@ -1,9 +1,11 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { SaasOAuthService } from "../../saas/saas-oauth-service.ts";
 import type { SaasProjectService } from "../../saas/saas-project-service.ts";
 
 import { Hono } from "hono";
 import { SaasError } from "../../saas/saas-client.ts";
 import { jsonError } from "./http-utils.ts";
+import { readRequestOwner } from "./request-owner.ts";
 import { renderSaasCompletionPage } from "./saas-completion-page.ts";
 
 export interface SaasOAuthRoutesOptions {
@@ -25,6 +27,7 @@ export function createSaasOAuthRoutes({ saasProject, saasOAuth }: SaasOAuthRoute
   });
 
   app.post("/api/oauth/connection-requests/:id/sync", async (context) => {
+    const owner = readRequestOwner(context);
     const expectedOrigin = saasProject.requireOrigin();
     if (context.req.header("origin") !== expectedOrigin)
       throw new SaasError(
@@ -40,7 +43,7 @@ export function createSaasOAuthRoutes({ saasProject, saasOAuth }: SaasOAuthRoute
         { error: { code: "forbidden", message: "OAuth synchronization requires a same-origin JSON request." } },
         403,
       );
-    const result = await saasOAuth.syncForBrowser(context.req.param("id"), "local-admin", context.req.raw.signal);
+    const result = await saasOAuth.syncForBrowser(context.req.param("id"), owner, context.req.raw.signal);
     if (!result) return jsonError(context, 404, "connection_request_not_found", "Connection request not found.");
     context.header("Cache-Control", "private, no-store");
     return context.json(result);

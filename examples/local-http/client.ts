@@ -1,5 +1,9 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 export function adminHeaders(headers: HeadersInit = {}): HeadersInit {
-  return bearerHeaders(process.env.OOMOL_CONNECT_ADMIN_TOKEN, headers);
+  const withOwner = new Headers(headers);
+  // Administrator requests name the owner they act for. Records from before owners existed belong to local-admin.
+  withOwner.set("x-oo-connector-owner", process.env.OOMOL_CONNECT_OWNER ?? "local-admin");
+  return bearerHeaders(process.env.OOMOL_CONNECT_ADMIN_TOKEN, withOwner);
 }
 
 export function runtimeHeaders(headers: HeadersInit = {}): HeadersInit {

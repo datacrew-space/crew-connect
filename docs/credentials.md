@@ -28,7 +28,9 @@ a project. See [SaaS OAuth](saas-oauth.md) for configuration, execution boundari
 and [maintenance](saas-maintenance.md) for backup restoration versus independent clone reset.
 
 The commands on this page assume `OOMOL_CONNECT_ADMIN_TOKEN`, `OOMOL_CONNECT_ENCRYPTION_KEY` and
-`OOMOL_CONNECT_RUNTIME_TOKEN` are exported, as in the [quickstart](quickstart.md). The web console is disabled.
+`OOMOL_CONNECT_RUNTIME_TOKEN` (a stored token created for owner `local-admin`) are exported, as in the
+[quickstart](quickstart.md). `OOMOL_CONNECT_RUNTIME_TOKEN` belongs in the client shell only: unset it before
+`npm run dev`, or the server treats it as its ownerless static token. Each connection belongs to one [owner](runtime-api.md#connection-owners). The web console is disabled.
 
 ## Encryption
 
@@ -99,6 +101,7 @@ Check current connections:
 
 ```bash
 curl -s http://localhost:3000/api/connections \
+  -H 'x-oo-connector-owner: local-admin' \
   -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN"
 ```
 
@@ -108,6 +111,7 @@ Create or replace the default API key connection:
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/connections/github \
+  -H 'x-oo-connector-owner: local-admin' \
   -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"authType":"api_key","values":{"apiKey":"github_pat_..."}}'
@@ -117,6 +121,7 @@ Create or replace a named API key connection:
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/connections/github \
+  -H 'x-oo-connector-owner: local-admin' \
   -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"authType":"api_key","connectionName":"work","values":{"apiKey":"github_pat_..."}}'
@@ -139,6 +144,7 @@ Create or replace the default custom credential connection:
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/connections/example \
+  -H 'x-oo-connector-owner: local-admin' \
   -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"authType":"custom_credential","values":{"host":"localhost","password":"..."}}'
@@ -221,6 +227,7 @@ Start authorization:
 
 ```bash
 curl -s -X POST http://localhost:3000/api/oauth/authorizations \
+  -H 'x-oo-connector-owner: local-admin' \
   -H 'content-type: application/json' \
   -d '{"service":"github"}'
 ```
@@ -236,6 +243,7 @@ authorization request:
 
 ```bash
 curl -s -X POST http://localhost:3000/api/oauth/authorizations \
+  -H 'x-oo-connector-owner: local-admin' \
   -H 'content-type: application/json' \
   -d '{"service":"github","connectionName":"work","clientId":"...","clientSecret":"..."}'
 ```
@@ -251,6 +259,7 @@ authorization:
 
 ```bash
 curl -s -X POST http://localhost:3000/api/oauth/authorizations \
+  -H 'x-oo-connector-owner: local-admin' \
   -H 'content-type: application/json' \
   -d '{"service":"github","connectionName":"work"}'
 ```
@@ -299,21 +308,25 @@ unrestricted token and one work-only token:
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/connections/github \
+  -H 'x-oo-connector-owner: local-admin' \
   -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"authType":"api_key","values":{"apiKey":"github_pat_default"}}'
 
 curl -s -X PUT http://localhost:3000/api/connections/github \
+  -H 'x-oo-connector-owner: local-admin' \
   -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"authType":"api_key","connectionName":"work","values":{"apiKey":"github_pat_work"}}'
 
 curl -s -X POST http://localhost:3000/api/runtime-tokens \
+  -H 'x-oo-connector-owner: local-admin' \
   -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"name":"shared-client","allowedActions":[],"blockedActions":[],"allowedProxies":[]}'
 
 curl -s -X POST http://localhost:3000/api/runtime-tokens \
+  -H 'x-oo-connector-owner: local-admin' \
   -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"name":"work-client","allowedActions":[],"blockedActions":[],"allowedProxies":[],"allowedConnections":["<work-connection-id>"]}'
@@ -387,15 +400,16 @@ selected runtime database.
 Runtime clients should send `Authorization: Bearer oct_...`. Persistent tokens configure Action
 rules, provider proxy grants, and optional connection grants independently. Their `allowedProxies`
 list is empty by default, which denies `/v1/proxy/:service`; add a provider service or `*` only when
-that client needs proxy access. Omit `allowedConnections` or send `[]` on create for unrestricted
-connection access. Updates must send the field so a PUT cannot drop an existing restriction. A
+that client needs proxy access. Omit `allowedConnections` or send `[]` on create to grant every connection
+of the token's owner. Updates must send the field so a PUT cannot drop an existing restriction. A
 non-empty list is an exact allowlist of stable, opaque IDs returned by the connection APIs; unnamed
 requests select the provider's default connection and are denied unless its ID is listed. Virtual
 `no_auth` connections do not require a grant. HTTP, MCP, and proxy callers receive
 `connection_not_allowed` before lookup. Runtime discovery is filtered; `GET /api/connections` and
 Action `agent.md` guides are not.
 
-`OOMOL_CONNECT_RUNTIME_TOKEN` is still accepted for bootstrap scripts and backward compatibility.
+`OOMOL_CONNECT_RUNTIME_TOKEN` is still accepted by the server, but it has no
+[owner](runtime-api.md#connection-owners) and cannot run actions or reach connections.
 
 ## Action Policy
 

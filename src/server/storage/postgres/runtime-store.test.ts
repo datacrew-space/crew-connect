@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { RuntimeActionHttpResult } from "../../api/runtime-api.ts";
 import type { MigrationSource } from "../migration-source.ts";
 import type { PGliteTestServer } from "./test-database.ts";
@@ -5,10 +6,12 @@ import type { PGliteTestServer } from "./test-database.ts";
 import { setImmediate, setTimeout } from "node:timers/promises";
 import { Client, Pool } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { migratedOwnerId, parseOwnerId } from "../../../owner.ts";
 import { AesGcmSecretCodec } from "../../secrets/secret-codec.ts";
 import { connectionRequestStoreTests } from "../connection-request-store.cases.ts";
 import { defaultMigrationSource } from "../migration-source.ts";
 import { createNodeRuntimeDatabase, migratePostgresRuntimeDatabase } from "../node-runtime-database.ts";
+import { ownerSeparationTests } from "../owner-separation.cases.ts";
 import { RuntimeTokenService } from "../runtime-token-service.ts";
 import { saasProjectStoreTests, saasMaintenanceTests } from "../saas-project-store.cases.ts";
 import { triggerStoreTests } from "../trigger-store.cases.ts";
@@ -165,6 +168,7 @@ describe("PostgreSQL migrations with PGlite", () => {
           { name: "0016_trigger_policy.sql" },
           { name: "0017_trigger_subscriptions.sql" },
           { name: "0018_connection_retirement.sql" },
+          { name: "0019_connection_owner.sql" },
         ],
       });
 
@@ -228,6 +232,7 @@ describe("PostgreSQL migrations with a custom migration source", () => {
           { name: "0016_trigger_policy.sql" },
           { name: "0017_trigger_subscriptions.sql" },
           { name: "0018_connection_retirement.sql" },
+          { name: "0019_connection_owner.sql" },
           { name: "9998_custom.sql" },
         ],
       });
@@ -271,7 +276,7 @@ describe("createNodeRuntimeDatabase with PostgreSQL", () => {
       migrations: defaultMigrationSource,
     });
     try {
-      await expect(database.connectionStore.list()).resolves.toEqual([]);
+      await expect(database.connectionStore.list(migratedOwnerId)).resolves.toEqual([]);
     } finally {
       await database.close();
     }
@@ -312,10 +317,35 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
   });
 
   connectionRequestStoreTests(() => database);
+  ownerSeparationTests(() => database);
   triggerStoreTests(() => database);
 
+  it("rotates the key for same-named connections of two owners without crossing them", async () => {
+    const other = parseOwnerId("owner-second")!;
+    await database.close();
+    database = await PostgresRuntimeDatabase.open(testServer.url, { secretCodec: new AesGcmSecretCodec("old-key") });
+    await database.connectionStore.set(migratedOwnerId, "github", "default", githubCredential("first-token"));
+    await database.connectionStore.set(other, "github", "default", githubCredential("second-token"));
+    await database.rotateSecretCodec(new AesGcmSecretCodec("new-key"));
+    await database.close();
+
+    database = await PostgresRuntimeDatabase.open(testServer.url, { secretCodec: new AesGcmSecretCodec("new-key") });
+    await expect(database.connectionStore.get(migratedOwnerId, "github", "default")).resolves.toMatchObject({
+      credential: { apiKey: "first-token" },
+    });
+    await expect(database.connectionStore.get(other, "github", "default")).resolves.toMatchObject({
+      credential: { apiKey: "second-token" },
+    });
+    await database.resetRuntimeData();
+  });
+
   it("persists connections and OAuth data across database instances", async () => {
-    const connection = await database.connectionStore.set("github", "default", githubCredential("github-token"));
+    const connection = await database.connectionStore.set(
+      migratedOwnerId,
+      "github",
+      "default",
+      githubCredential("github-token"),
+    );
     await database.oauthClientConfigStore.set({
       service: "gmail",
       clientId: "client-id",
@@ -325,15 +355,16 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
       secretExtra: {},
     });
     await database.oauthStateStore.set({
+      owner: migratedOwnerId,
       service: "gmail",
-      retirementGeneration: await database.connectionStore.getRetirementGeneration("gmail", "default"),
+      retirementGeneration: await database.connectionStore.getRetirementGeneration(migratedOwnerId, "gmail", "default"),
       state: "state-1",
       createdAt: "2026-06-30T00:00:00.000Z",
     });
     await database.close();
 
     database = await PostgresRuntimeDatabase.open(testServer.url);
-    await expect(database.connectionStore.get("github", "default")).resolves.toMatchObject({
+    await expect(database.connectionStore.get(migratedOwnerId, "github", "default")).resolves.toMatchObject({
       id: connection.id,
       credential: { apiKey: "github-token" },
     });
@@ -348,14 +379,16 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
 
   it("deletes OAuth states created before a cutoff", async () => {
     await database.oauthStateStore.set({
+      owner: migratedOwnerId,
       service: "gmail",
-      retirementGeneration: await database.connectionStore.getRetirementGeneration("gmail", "default"),
+      retirementGeneration: await database.connectionStore.getRetirementGeneration(migratedOwnerId, "gmail", "default"),
       state: "expired",
       createdAt: "2026-06-30T00:00:00.000Z",
     });
     await database.oauthStateStore.set({
+      owner: migratedOwnerId,
       service: "gmail",
-      retirementGeneration: await database.connectionStore.getRetirementGeneration("gmail", "default"),
+      retirementGeneration: await database.connectionStore.getRetirementGeneration(migratedOwnerId, "gmail", "default"),
       state: "current",
       createdAt: "2026-06-30T00:00:01.000Z",
     });
@@ -367,8 +400,18 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
   });
 
   it("preserves connection identity and rejects stale revisions", async () => {
-    const created = await database.connectionStore.set("github", "default", githubCredential("github-token"));
-    const updated = await database.connectionStore.set("github", "default", githubCredential("updated-token"));
+    const created = await database.connectionStore.set(
+      migratedOwnerId,
+      "github",
+      "default",
+      githubCredential("github-token"),
+    );
+    const updated = await database.connectionStore.set(
+      migratedOwnerId,
+      "github",
+      "default",
+      githubCredential("updated-token"),
+    );
 
     expect(updated.id).toBe(created.id);
     expect(updated.revision).not.toBe(created.revision);
@@ -390,13 +433,14 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
         credential: githubCredential("second-stale-token"),
       }),
     ).resolves.toBe(false);
-    await expect(database.connectionStore.get("github", "default")).resolves.toMatchObject({
+    await expect(database.connectionStore.get(migratedOwnerId, "github", "default")).resolves.toMatchObject({
       credential: { apiKey: "refreshed-token" },
     });
   });
 
   it("claims, completes, replays, and expires idempotency records", async () => {
     const first = {
+      owner: migratedOwnerId,
       keyHash: "key-hash",
       requestHash: "request-hash",
       claimId: "claim-1",
@@ -437,7 +481,7 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
 
   it("stores tokens and policy and filters paginated run logs", async () => {
     const tokens = new RuntimeTokenService(database.runtimeTokenStore);
-    const token = await tokens.createToken("Claude Desktop", {
+    const token = await tokens.createToken(migratedOwnerId, "Claude Desktop", {
       allowedActions: ["github.*"],
       blockedActions: ["github.delete_repository"],
       allowedProxies: ["github"],
@@ -486,13 +530,13 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
     await database.runLogStore.add(createRun("gmail-1", "2026-06-30T00:00:00.000Z", "gmail.list", "gmail"));
     await database.runLogStore.add(createRun("news-1", "2026-06-30T00:00:01.000Z"));
     await database.runLogStore.add(createRun("gmail-2", "2026-06-30T00:00:02.000Z", "gmail.send", "gmail"));
-    const first = await database.runLogStore.list({ service: "gmail", limit: 1 });
+    const first = await database.runLogStore.list(migratedOwnerId, { service: "gmail", limit: 1 });
     expect(first.items.map((run) => run.id)).toEqual(["gmail-2"]);
     expect(first.nextCursor).toBeTruthy();
     await expect(
-      database.runLogStore.list({ service: "gmail", limit: 1, cursor: first.nextCursor }),
+      database.runLogStore.list(migratedOwnerId, { service: "gmail", limit: 1, cursor: first.nextCursor }),
     ).resolves.toMatchObject({ items: [{ id: "gmail-1" }] });
-    await expect(database.runLogStore.get("news-1")).resolves.toMatchObject({ id: "news-1" });
+    await expect(database.runLogStore.get(migratedOwnerId, "news-1")).resolves.toMatchObject({ id: "news-1" });
     await expect(tokens.revokeToken(token.record.id)).resolves.toBe(true);
     await expect(tokens.verifyToken(token.token)).resolves.toBe(false);
   });
@@ -504,7 +548,7 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
     await database.runLogStore.add(createRun("run-2", "2026-06-30T00:00:01.000Z"));
     await database.runLogStore.add(createRun("run-3", "2026-06-30T00:00:02.000Z"));
 
-    await expect(database.runLogStore.list()).resolves.toMatchObject({
+    await expect(database.runLogStore.list(migratedOwnerId)).resolves.toMatchObject({
       items: [{ id: "run-3" }, { id: "run-2" }],
     });
   });
@@ -522,10 +566,10 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
     await database.runLogStore.add(match);
 
     await expect(
-      database.runLogStore.list({ actionId: "gmail.send_message", caller: "mcp", ok: false }),
+      database.runLogStore.list(migratedOwnerId, { actionId: "gmail.send_message", caller: "mcp", ok: false }),
     ).resolves.toMatchObject({ items: [{ id: "run-match" }] });
-    await expect(database.runLogStore.get("run-match")).resolves.toEqual(match);
-    await expect(database.runLogStore.get("missing")).resolves.toBeUndefined();
+    await expect(database.runLogStore.get(migratedOwnerId, "run-match")).resolves.toEqual(match);
+    await expect(database.runLogStore.get(migratedOwnerId, "missing")).resolves.toBeUndefined();
   });
 
   it("rotates encrypted values and resets runtime data without removing migrations", async () => {
@@ -533,11 +577,20 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
     database = await PostgresRuntimeDatabase.open(testServer.url, {
       secretCodec: new AesGcmSecretCodec("old-key"),
     });
-    const connection = await database.connectionStore.set("github", "default", githubCredential("github-token"));
-    const token = await new RuntimeTokenService(database.runtimeTokenStore).createToken("trigger-owner");
+    const connection = await database.connectionStore.set(
+      migratedOwnerId,
+      "github",
+      "default",
+      githubCredential("github-token"),
+    );
+    const token = await new RuntimeTokenService(database.runtimeTokenStore).createToken(
+      migratedOwnerId,
+      "trigger-owner",
+    );
     const triggerRecord = {
       id: "rotation-trigger",
       mode: "webhook" as const,
+      ownerId: migratedOwnerId,
       tokenId: token.record.id,
       service: "github",
       connectionId: connection.id,
@@ -564,12 +617,14 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
       secretExtra: {},
     });
     await database.oauthStateStore.set({
+      owner: migratedOwnerId,
       service: "gmail",
-      retirementGeneration: await database.connectionStore.getRetirementGeneration("gmail", "default"),
+      retirementGeneration: await database.connectionStore.getRetirementGeneration(migratedOwnerId, "gmail", "default"),
       state: "state-rotation",
       createdAt: "2026-06-30T00:00:00.000Z",
     });
     const claim = {
+      owner: migratedOwnerId,
       keyHash: "key-hash",
       requestHash: "request-hash",
       claimId: "claim-1",
@@ -584,14 +639,14 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
     const withOldKey = await PostgresRuntimeDatabase.open(testServer.url, {
       secretCodec: new AesGcmSecretCodec("old-key"),
     });
-    await expect(withOldKey.connectionStore.get("github", "default")).rejects.toThrow();
+    await expect(withOldKey.connectionStore.get(migratedOwnerId, "github", "default")).rejects.toThrow();
     await expect(withOldKey.triggerStore.getFlowTrigger(triggerRecord.id)).rejects.toThrow();
     await withOldKey.close();
 
     database = await PostgresRuntimeDatabase.open(testServer.url, {
       secretCodec: new AesGcmSecretCodec("new-key"),
     });
-    await expect(database.connectionStore.get("github", "default")).resolves.toMatchObject({
+    await expect(database.connectionStore.get(migratedOwnerId, "github", "default")).resolves.toMatchObject({
       credential: { apiKey: "github-token" },
     });
     await expect(database.triggerStore.getFlowTrigger(triggerRecord.id)).resolves.toEqual(triggerRecord);
@@ -607,7 +662,7 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
     });
 
     await database.resetRuntimeData();
-    await expect(database.connectionStore.list()).resolves.toEqual([]);
+    await expect(database.connectionStore.list(migratedOwnerId)).resolves.toEqual([]);
     await expect(database.triggerStore.list()).resolves.toEqual([]);
     const pool = new Pool({ connectionString: testServer.url, max: 1 });
     try {
@@ -630,6 +685,7 @@ function githubCredential(apiKey: string) {
 
 function createRun(id: string, startedAt: string, actionId = "hackernews.get_top_stories", service = "hackernews") {
   return {
+    owner: migratedOwnerId,
     id,
     service,
     actionId,

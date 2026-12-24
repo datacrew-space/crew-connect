@@ -1,6 +1,8 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ActionPolicyService } from "../core/action-policy.ts";
 import type { RuntimeExecutionOptions } from "../core/runtime-execution.ts";
 import type { RuntimeLogger } from "../core/types.ts";
+import type { OwnerId } from "../owner.ts";
 import type { IRuntimePolicyStore } from "../server/storage/runtime-policy-store.ts";
 import type { IRuntimeTokenStore } from "../server/storage/runtime-token-service.ts";
 import type { TriggerStore } from "./store.ts";
@@ -40,9 +42,9 @@ export class TriggerMaintenance {
     this.options = options;
   }
 
-  async list(): Promise<TriggerSubscriptionSummary[]> {
+  async list(owner: OwnerId): Promise<TriggerSubscriptionSummary[]> {
     return (await this.options.store.list())
-      .filter((record) => record.mode !== "resource-set")
+      .filter((record) => record.mode !== "resource-set" && record.ownerId === owner)
       .map((record) => ({
         id: record.id,
         mode: record.mode,
@@ -56,7 +58,8 @@ export class TriggerMaintenance {
       }));
   }
 
-  async cancel(id: string, signal: AbortSignal): Promise<void> {
+  async cancel(owner: OwnerId, id: string, signal: AbortSignal): Promise<void> {
+    await this.requireOwned(owner, id);
     await withSubscription(this.options.store, id, signal, async (record, save) => {
       if (record.mode === "resource-set")
         throw new ExecutionError("invalid_input", "Cancel the owning resource subscriptions.");
@@ -67,7 +70,8 @@ export class TriggerMaintenance {
     });
   }
 
-  async abandon(id: string, signal: AbortSignal): Promise<void> {
+  async abandon(owner: OwnerId, id: string, signal: AbortSignal): Promise<void> {
+    await this.requireOwned(owner, id);
     await withSubscription(this.options.store, id, signal, async (record, save) => {
       if (record.mode === "resource-set")
         throw new ExecutionError("invalid_input", "Abandon the owning resource subscriptions.");
@@ -76,6 +80,12 @@ export class TriggerMaintenance {
       record.status = "abandoned";
       await save();
     });
+  }
+
+  /** Another owner's subscription answers exactly like one that does not exist, before any lease is taken. */
+  private async requireOwned(owner: OwnerId, id: string): Promise<void> {
+    const record = await this.options.store.getFlowTrigger(id);
+    if (record?.ownerId !== owner) throw new ExecutionError("trigger_not_found", "Subscription not found", "not_found");
   }
 
   run(): Promise<void> {

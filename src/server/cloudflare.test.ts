@@ -11,6 +11,8 @@ import type { CloudflareEnv } from "./cloudflare/cloudflare-env.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getProviderNetworkPolicy } from "../core/provider-network-policy.ts";
 import { MarketplaceService } from "../marketplace/marketplace-service.ts";
+import { migratedOwnerId } from "../owner.ts";
+import { ownerHeader } from "./api/request-owner.ts";
 // Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import worker from "./cloudflare.ts";
 import { createWorkerSecretCodec } from "./secrets/worker-secret-codec.ts";
@@ -293,7 +295,7 @@ describe("cloudflare worker", () => {
 });
 
 const secrets = { OOMOL_CONNECT_ADMIN_TOKEN: "admin-token", OOMOL_CONNECT_ENCRYPTION_KEY: "test-encryption-key" };
-const adminHeaders = { authorization: "Bearer admin-token" };
+const adminHeaders = { authorization: "Bearer admin-token", [ownerHeader]: migratedOwnerId };
 
 function createEnv(): CloudflareEnv {
   return {
@@ -479,7 +481,7 @@ it("processes scheduled cleanup without an HTTP request, public origin or asset 
     connectionRequestId: crypto.randomUUID(),
     connectionId: crypto.randomUUID(),
     connectionName: "scheduled",
-    owner: "admin",
+    owner: migratedOwnerId,
     service: "example",
     managedProjectId: "managed",
     providerConfigId: "config",
@@ -494,7 +496,7 @@ it("processes scheduled cleanup without an HTTP request, public origin or asset 
     comment: null,
     profile: { accountId: "user", displayName: "User", grantedScopes: [] },
   });
-  await database.connectionRequestStore.cancelSaas(lease.pending.connectionRequestId, "admin");
+  await database.connectionRequestStore.cancelSaas(lease.pending.connectionRequestId, migratedOwnerId);
   const fetcher = vi.fn<typeof fetch>(async () =>
     Response.json({ success: true, data: { connectedAccountId: "account", deleted: true } }),
   );

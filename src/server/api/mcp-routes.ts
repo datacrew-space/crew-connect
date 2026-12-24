@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CatalogStore } from "../../catalog-store.ts";
 import type { ConnectionService } from "../../connection-service.ts";
 import type { ActionPolicySnapshot } from "../../core/action-policy.ts";
@@ -8,6 +9,7 @@ import type { Context } from "hono";
 import { Hono } from "hono";
 import { PromiseCache } from "../../core/promise-cache.ts";
 import { readRuntimeGrant } from "./auth.ts";
+import { readOptionalRequestOwner } from "./request-owner.ts";
 
 export type McpModule = typeof import("../../mcp.ts");
 
@@ -57,6 +59,7 @@ export function createMcpRoutes({
       actions,
       actionSearch,
       getPolicySnapshot: () => getPolicySnapshot(context),
+      owner: readOptionalRequestOwner(context),
       runtimeGrant: readRuntimeGrant(context),
       signal: context.req.raw.signal,
     });

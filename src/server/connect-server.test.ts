@@ -14,6 +14,7 @@ import type {
 } from "../core/types.ts";
 import type { IOAuthClientConfigStore, OAuthClientConfig } from "../oauth/oauth-client-config-service.ts";
 import type { IOAuthStateStore, OAuthAuthorizationState } from "../oauth/oauth-flow-service.ts";
+import type { OwnerId } from "../owner.ts";
 import type { IProviderLoader } from "../providers/provider-loader.ts";
 import type { RuntimeActionHttpResult } from "./api/runtime-api.ts";
 import type { RuntimeJwtVerifier } from "./api/runtime-jwt.ts";
@@ -41,11 +42,14 @@ import { buildActionSearchIndex } from "../core/action-search.ts";
 import { MarketplaceError, MarketplaceService } from "../marketplace/marketplace-service.ts";
 import { OAuthClientConfigService } from "../oauth/oauth-client-config-service.ts";
 import { OAuthFlowService } from "../oauth/oauth-flow-service.ts";
+import { migratedOwnerId } from "../owner.ts";
 import { actionInputMaxDepth, hashActionRequest, hashIdempotencyKey } from "./actions/action-idempotency.ts";
 import { ActionRunner } from "./actions/action-runner.ts";
+import { ownerHeader } from "./api/request-owner.ts";
 import { registerStaticRoutes } from "./api/static-routes.ts";
 import { ConnectServer } from "./connect-server.ts";
 import { TransitFileService } from "./files/transit-files.ts";
+import { actingForOwner } from "./owner-test-client.ts";
 import { AesGcmSecretCodec, PlainTextSecretCodec } from "./secrets/secret-codec.ts";
 import { decodeRunLogCursor, encodeRunLogCursor } from "./storage/runtime-store.ts";
 import { RuntimeTokenService } from "./storage/runtime-token-service.ts";
@@ -1156,7 +1160,7 @@ describe("ConnectServer", () => {
 
   it("accepts JWT access tokens alongside existing runtime tokens", async () => {
     const runtimeTokens = new RuntimeTokenService(new MemoryRuntimeTokenStore());
-    const storedToken = await runtimeTokens.createToken("Stored client");
+    const storedToken = await runtimeTokens.createToken(migratedOwnerId, "Stored client");
     const verifyRuntimeJwt = vi.fn(async (token: string) => token === "jwt-access-token");
     const app = createTestServer([apiKeyProvider], {
       auth: {
@@ -1523,7 +1527,7 @@ describe("ConnectServer", () => {
     });
     const request = new Request("http://localhost/v1/actions/example.echo", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { [ownerHeader]: migratedOwnerId, "content-type": "application/json" },
       body: JSON.stringify({ input: {} }),
       signal: controller.signal,
     });
@@ -1539,7 +1543,7 @@ describe("ConnectServer", () => {
       success: false,
       errorCode: "execution_cancelled",
     });
-    await expect(runs.list()).resolves.toMatchObject({
+    await expect(runs.list(migratedOwnerId)).resolves.toMatchObject({
       items: [expect.objectContaining({ caller: "http", ok: false, errorCode: "execution_cancelled" })],
     });
   });
@@ -1559,7 +1563,7 @@ describe("ConnectServer", () => {
     const app = createTestServer([apiKeyProvider], { logger, providerLoader }).createApp();
     const request = new Request("http://localhost/api/connections/example", {
       method: "PUT",
-      headers: { "content-type": "application/json" },
+      headers: { [ownerHeader]: migratedOwnerId, "content-type": "application/json" },
       body: JSON.stringify({ authType: "api_key", values: { apiKey: "example-key" } }),
       signal: controller.signal,
     });
@@ -2379,7 +2383,7 @@ describe("ConnectServer", () => {
     expect(executions).toBe(1);
     expect(claim).toHaveBeenCalledTimes(1);
     expect(runtimePolicyStore.reads).toBe(2);
-    expect((await runs.list()).items[0]).toMatchObject({
+    expect((await runs.list(migratedOwnerId)).items[0]).toMatchObject({
       policy: { allowed: false, checks: [{ source: "runtime", outcome: "block_match" }] },
     });
   });
@@ -2411,7 +2415,7 @@ describe("ConnectServer", () => {
     });
     expect(denied.status).toBe(400);
     await expect(denied.json()).resolves.toMatchObject({ errorCode: "action_blocked" });
-    await expect(runs.list()).resolves.toMatchObject({
+    await expect(runs.list(migratedOwnerId)).resolves.toMatchObject({
       items: [
         {
           runtimeTokenId: token.record.id,
@@ -2563,7 +2567,7 @@ describe("ConnectServer", () => {
     expect(await guide.text()).toContain("## Current Connection");
   });
 
-  it("preserves admin, bootstrap, JWT, and unrestricted token connection access", async () => {
+  it("preserves admin and unrestricted token connection access and refuses ownerless callers", async () => {
     const runtimeTokens = new RuntimeTokenService(new MemoryRuntimeTokenStore());
     const verifyRuntimeJwt = vi.fn(async (token: string) => token === "jwt-access-token");
     const app = createTestServer([{ ...apiKeyProvider, actions: [echoAction] }], {
@@ -2624,8 +2628,9 @@ describe("ConnectServer", () => {
 
     expect(await runDefault(`Bearer ${restrictedToken.token}`)).toBe(403);
     expect(await runDefault("Bearer local-token")).toBe(200);
-    expect(await runDefault("Bearer bootstrap-token")).toBe(200);
-    expect(await runDefault("Bearer jwt-access-token")).toBe(200);
+    // Neither the static runtime token nor a JWT carries an owner.
+    expect(await runDefault("Bearer bootstrap-token")).toBe(403);
+    expect(await runDefault("Bearer jwt-access-token")).toBe(403);
     expect(await runDefault(`Bearer ${unrestrictedToken.token}`)).toBe(200);
   });
 
@@ -2712,6 +2717,7 @@ describe("ConnectServer", () => {
         input,
       });
       await idempotency.claim({
+        owner: migratedOwnerId,
         keyHash,
         requestHash,
         claimId: `claim-${key}`,
@@ -2719,6 +2725,7 @@ describe("ConnectServer", () => {
         expiresAt,
       });
       await idempotency.complete({
+        owner: migratedOwnerId,
         keyHash,
         requestHash,
         claimId: `claim-${key}`,
@@ -2853,7 +2860,7 @@ describe("ConnectServer", () => {
         auditPersisted: true,
       },
     });
-    await expect(runs.list()).resolves.toMatchObject({
+    await expect(runs.list(migratedOwnerId)).resolves.toMatchObject({
       items: [
         {
           actionId: "example.echo",
@@ -3002,7 +3009,7 @@ describe("ConnectServer", () => {
       success: true,
       data: { message: "hello" },
     });
-    await expect(runs.list()).resolves.toMatchObject({
+    await expect(runs.list(migratedOwnerId)).resolves.toMatchObject({
       items: [
         {
           connectionProfile: {
@@ -3150,7 +3157,7 @@ describe("ConnectServer", () => {
       success: false,
       errorCode: "action_blocked",
     });
-    await expect(runs.list()).resolves.toMatchObject({
+    await expect(runs.list(migratedOwnerId)).resolves.toMatchObject({
       items: [
         {
           actionId: "example.echo",
@@ -3486,7 +3493,7 @@ describe("ConnectServer", () => {
     expect(replay.headers.get("cache-control")).toBe("no-store");
     await expect(replay.json()).resolves.toEqual(firstBody);
     expect(executions).toBe(3);
-    expect((await runs.list()).items).toHaveLength(3);
+    expect((await runs.list(migratedOwnerId)).items).toHaveLength(3);
   });
 
   it("rejects idempotency keys reused for another input, connection, or action", async () => {
@@ -3953,7 +3960,7 @@ describe("ConnectServer", () => {
     const responsePromise = app.fetch(
       new Request("http://localhost/v1/proxy/example", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { [ownerHeader]: migratedOwnerId, "content-type": "application/json" },
         body: JSON.stringify({ endpoint: "/items", method: "GET" }),
         signal: controller.signal,
       }),
@@ -4399,7 +4406,7 @@ function createTestServer(providers: ProviderDefinition[], options: CreateTestSe
   });
   const staticRoot = typeof options.staticRoot === "string" ? options.staticRoot : undefined;
 
-  return new ConnectServer({
+  const server = new ConnectServer({
     marketplace: options.marketplace,
     catalog,
     publicOrigin: options.publicOrigin ?? "http://localhost:3000",
@@ -4437,6 +4444,9 @@ function createTestServer(providers: ProviderDefinition[], options: CreateTestSe
     oauthResultOrigins: options.oauthResultOrigins,
     eventVerifyToken: options.eventVerifyToken,
   });
+  const createApp = server.createApp.bind(server);
+  server.createApp = () => actingForOwner(createApp());
+  return server;
 }
 
 type TestLogEntry = {
@@ -4628,14 +4638,14 @@ class TransitEchoProviderLoader extends EchoProviderLoader {
 class MemoryConnectionStore implements IConnectionStore {
   private readonly store = new Map<string, StoredConnection>();
 
-  async get(service: string, connectionName: string): Promise<StoredConnection | undefined> {
-    return this.store.get(createConnectionKey(service, connectionName));
+  async get(owner: OwnerId, service: string, connectionName: string): Promise<StoredConnection | undefined> {
+    return this.store.get(createConnectionKey(owner, service, connectionName));
   }
 
   private readonly retirementGenerations = new Map<string, string>();
 
-  async getRetirementGeneration(service: string, connectionName: string): Promise<string> {
-    const key = JSON.stringify([service, connectionName]);
+  async getRetirementGeneration(owner: OwnerId, service: string, connectionName: string): Promise<string> {
+    const key = JSON.stringify([owner, service, connectionName]);
     let generation = this.retirementGenerations.get(key);
     if (!generation) {
       generation = crypto.randomUUID();
@@ -4645,20 +4655,22 @@ class MemoryConnectionStore implements IConnectionStore {
   }
 
   async setIfCurrentGeneration(
+    owner: OwnerId,
     service: string,
     connectionName: string,
     credential: ResolvedCredential,
     retirementGeneration: string,
   ) {
-    if ((await this.getRetirementGeneration(service, connectionName)) !== retirementGeneration) return undefined;
-    return this.set(service, connectionName, credential);
+    if ((await this.getRetirementGeneration(owner, service, connectionName)) !== retirementGeneration) return undefined;
+    return this.set(owner, service, connectionName, credential);
   }
 
-  async set(service: string, connectionName: string, credential: ResolvedCredential) {
-    const key = createConnectionKey(service, connectionName);
+  async set(owner: OwnerId, service: string, connectionName: string, credential: ResolvedCredential) {
+    const key = createConnectionKey(owner, service, connectionName);
     const connection = {
       id: this.store.get(key)?.id ?? crypto.randomUUID(),
       revision: crypto.randomUUID(),
+      owner,
       service,
       connectionName,
       credential,
@@ -4668,25 +4680,25 @@ class MemoryConnectionStore implements IConnectionStore {
   }
 
   async updateCredential(input: StoredConnection): Promise<boolean> {
-    const key = createConnectionKey(input.service, input.connectionName);
+    const key = createConnectionKey(input.owner, input.service, input.connectionName);
     const current = this.store.get(key);
     if (current?.id !== input.id || current.revision !== input.revision) return false;
     this.store.set(key, { ...input, revision: crypto.randomUUID() });
     return true;
   }
 
-  async delete(service: string, connectionName: string): Promise<void> {
-    this.retirementGenerations.set(JSON.stringify([service, connectionName]), crypto.randomUUID());
-    this.store.delete(createConnectionKey(service, connectionName));
+  async delete(owner: OwnerId, service: string, connectionName: string): Promise<void> {
+    this.retirementGenerations.set(JSON.stringify([owner, service, connectionName]), crypto.randomUUID());
+    this.store.delete(createConnectionKey(owner, service, connectionName));
   }
 
-  async list(): Promise<StoredConnection[]> {
-    return [...this.store.values()];
+  async list(owner: OwnerId): Promise<StoredConnection[]> {
+    return [...this.store.values()].filter((connection) => connection.owner === owner);
   }
 }
 
-function createConnectionKey(service: string, connectionName: string): string {
-  return `${service}:${connectionName}`;
+function createConnectionKey(owner: OwnerId, service: string, connectionName: string): string {
+  return `${owner}:${service}:${connectionName}`;
 }
 
 class MemoryOAuthClientConfigStore implements IOAuthClientConfigStore {
@@ -4805,14 +4817,15 @@ class MemoryIdempotencyStore implements IIdempotencyStore {
   private readonly records = new Map<string, MemoryIdempotencyRecord>();
 
   async claim(input: IdempotencyClaimInput): Promise<IdempotencyClaimResult> {
-    const current = this.records.get(input.keyHash);
+    const key = `${input.owner}:${input.keyHash}`;
+    const current = this.records.get(key);
     if (current && current.expiresAt <= input.now) {
-      this.records.delete(input.keyHash);
+      this.records.delete(key);
     }
 
-    const record = this.records.get(input.keyHash);
+    const record = this.records.get(key);
     if (!record) {
-      this.records.set(input.keyHash, {
+      this.records.set(key, {
         claimId: input.claimId,
         requestHash: input.requestHash,
         state: "in_progress",
@@ -4830,7 +4843,8 @@ class MemoryIdempotencyStore implements IIdempotencyStore {
   }
 
   async complete(input: CompleteIdempotencyInput): Promise<boolean> {
-    const record = this.records.get(input.keyHash);
+    const key = `${input.owner}:${input.keyHash}`;
+    const record = this.records.get(key);
     if (
       !record ||
       record.state !== "in_progress" ||
@@ -4840,7 +4854,7 @@ class MemoryIdempotencyStore implements IIdempotencyStore {
       return false;
     }
 
-    this.records.set(input.keyHash, {
+    this.records.set(key, {
       ...record,
       state: "completed",
       response: input.response,
@@ -4870,16 +4884,17 @@ class MemoryRunLogStore implements IRunLogStore {
     return { retentionApplied: true };
   }
 
-  async get(id: string): Promise<RunLog | undefined> {
-    return this.runs.find((run) => run.id === id);
+  async get(owner: OwnerId, id: string): Promise<RunLog | undefined> {
+    return this.runs.find((run) => run.owner === owner && run.id === id);
   }
 
-  async list(input: RunLogListInput = {}): Promise<RunLogPage> {
+  async list(owner: OwnerId, input: RunLogListInput = {}): Promise<RunLogPage> {
     const defaultLimit = this.runs.length || 1;
     const limit = Math.max(1, Math.min(input.limit ?? defaultLimit, defaultLimit));
     const cursor = decodeRunLogCursor(input.cursor);
     const filteredRuns = this.runs.filter(
       (run) =>
+        run.owner === owner &&
         (!input.service || run.service === input.service) &&
         (!input.actionId || run.actionId === input.actionId) &&
         (!input.caller || run.caller === input.caller) &&
@@ -4900,6 +4915,7 @@ class MemoryRunLogStore implements IRunLogStore {
 
 function createRunLog(id: string, startedAt: string): RunLog {
   return {
+    owner: migratedOwnerId,
     id,
     service: "example",
     actionId: "example.echo",

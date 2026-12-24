@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ConnectionService } from "../../connection-service.ts";
 import type { RuntimeLogger } from "../../core/types.ts";
 import type { OAuthClientConfigInput, OAuthClientConfigService } from "../../oauth/oauth-client-config-service.ts";
@@ -24,6 +25,7 @@ import {
   readJsonBody,
 } from "./http-utils.ts";
 import { oauthProviderErrorCode, renderOAuthCompletionPage, renderOAuthRefusedPage } from "./oauth-completion-page.ts";
+import { readRequestOwner } from "./request-owner.ts";
 
 interface ConnectionLogContext extends Record<string, unknown> {
   operation: "connect" | "disconnect";
@@ -145,9 +147,12 @@ export function createConsoleOAuthRoutes({
     }
   };
 
-  app.get("/api/connections", async (context) => context.json(await connections.listConnections()));
+  app.get("/api/connections", async (context) =>
+    context.json(await connections.listConnections(readRequestOwner(context))),
+  );
 
   app.put("/api/connections/:service", async (context) => {
+    const owner = readRequestOwner(context);
     const service = context.req.param("service");
     const body = await readJsonBody(context);
     const authType = optionalString(body.authType);
@@ -181,6 +186,7 @@ export function createConsoleOAuthRoutes({
       return writeConnectionResult(
         context,
         connections.connectWithApiKey(service, {
+          owner,
           values,
           connectionName,
           signal: context.req.raw.signal,
@@ -193,6 +199,7 @@ export function createConsoleOAuthRoutes({
       return writeConnectionResult(
         context,
         connections.connectWithCustomCredential(service, {
+          owner,
           values,
           connectionName,
           signal: context.req.raw.signal,
@@ -212,6 +219,7 @@ export function createConsoleOAuthRoutes({
   });
 
   app.delete("/api/connections/:service", async (context) => {
+    const owner = readRequestOwner(context);
     const service = context.req.param("service");
     const body = await readJsonBody(context);
     const connectionName = readConnectionName(context, body);
@@ -224,7 +232,7 @@ export function createConsoleOAuthRoutes({
     logger?.info(logContext, "connection disconnect started");
     return writeConnectionResult(
       context,
-      connections.disconnect(service, connectionName, { revoke: optionalBoolean(body.revoke) }),
+      connections.disconnect(owner, service, connectionName, { revoke: optionalBoolean(body.revoke) }),
       logContext,
     );
   });
@@ -264,19 +272,20 @@ export function createConsoleOAuthRoutes({
   });
 
   app.post("/api/oauth/connection-requests", async (context) => {
+    const owner = readRequestOwner(context);
     try {
       const { consoleOAuthConnectionInput } = await import("./connection-input.ts");
       const parsed = consoleOAuthConnectionInput.safeParse(await readJsonBody(context));
       if (!parsed.success) return jsonError(context, 400, "invalid_input", "Invalid OAuth connection request.");
       const { appId, ...input } = parsed.data;
-      const target = appId ? await connections.getStoredConnection(appId) : undefined;
+      const target = appId ? await connections.getStoredConnection(owner, appId) : undefined;
       if (target && (target.service !== input.service || target.connectionName !== input.connectionName))
         return jsonError(context, 400, "invalid_input", "The selected connection no longer matches.");
       return context.json(
         await oauthFlow.startConnectionRequest({
           ...input,
           target,
-          owner: "local-admin",
+          owner,
           signal: context.req.raw.signal,
         }),
       );
@@ -297,6 +306,7 @@ export function createConsoleOAuthRoutes({
   });
 
   app.post("/api/oauth/authorizations", async (context) => {
+    const owner = readRequestOwner(context);
     const body = await readJsonBody(context);
     const requestedService = optionalString(body.service);
     const connectionName = readConnectionName(context, body);
@@ -314,6 +324,7 @@ export function createConsoleOAuthRoutes({
       logger?.info(logContext, "oauth authorization started");
 
       const authorization = await oauthFlow.startAuthorization({
+        owner,
         service,
         connectionName,
         clientConfig: readOAuthClientConfigInput(body),

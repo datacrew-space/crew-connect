@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ConnectionService } from "../../connection-service.ts";
 import type { OAuthClientConfigService } from "../../oauth/oauth-client-config-service.ts";
 import type { Context } from "hono";
@@ -9,6 +10,7 @@ import { readEventRequestBody } from "../event-request-body.ts";
 import { verifySlackEventRequest } from "../slack-event-verification.ts";
 import { BotFrameworkKeysUnavailableError, verifyTeamsBotEventRequest } from "../teams-bot-event-verification.ts";
 import { readConnectionName } from "./http-utils.ts";
+import { ownerHeader, readOwnerValue } from "./request-owner.ts";
 import { mapConnectionErrorStatus, writeRuntimeFailure, writeRuntimeSuccess } from "./runtime-api.ts";
 
 const teamsBotService = "microsoft_teams_bot";
@@ -124,9 +126,12 @@ export function createEventVerificationRoutes({
     const rejected = await rejectUnauthorizedEventVerification(context, eventVerifyToken);
     if (rejected) return rejected;
 
+    // The verify token is a deployment secret with no owner of its own, so its holder names the bot's owner.
+    const owner = readOwnerValue(context.req.header(ownerHeader));
     let appId: string | undefined;
     try {
       const connection = await connections.resolveConnection(
+        owner,
         teamsBotService,
         readConnectionName(context),
         optionalString(context.req.header("x-oo-connector-app-id")),

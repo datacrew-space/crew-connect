@@ -1,7 +1,9 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ProviderNetworkPolicy } from "../core/provider-network-policy.ts";
 
 import { afterEach, expect, it, vi } from "vitest";
 import { getProviderNetworkPolicy, withProviderNetworkPolicy } from "../core/provider-network-policy.ts";
+import { parseOwnerId } from "../owner.ts";
 import { AesGcmSecretCodec } from "../server/secrets/secret-codec.ts";
 import { SqliteRuntimeDatabase } from "../server/storage/sqlite/runtime-store.ts";
 import { SaasCleanupService } from "./saas-cleanup-service.ts";
@@ -77,7 +79,7 @@ async function setup() {
     const pending = {
       connectionRequestId: requestId,
       connectionId: crypto.randomUUID(),
-      owner: requestId,
+      owner: parseOwnerId(requestId)!,
       service: "example",
       connectionName: requestId,
       managedProjectId: "managed",
@@ -96,9 +98,9 @@ async function setup() {
         profile: { accountId: "user", displayName: "User", grantedScopes: [] },
       });
       await db.connectionRequestStore.completeSaas(lease);
-      await db.connectionStore.delete("example", requestId);
-      expect(await db.connectionStore.get("example", requestId)).toBeUndefined();
-    } else if (!expired) await db.connectionRequestStore.cancelSaas(requestId, requestId);
+      await db.connectionStore.delete(parseOwnerId(requestId)!, "example", requestId);
+      expect(await db.connectionStore.get(parseOwnerId(requestId)!, "example", requestId)).toBeUndefined();
+    } else if (!expired) await db.connectionRequestStore.cancelSaas(requestId, parseOwnerId(requestId)!);
     return pending;
   };
   return {

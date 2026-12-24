@@ -30,31 +30,35 @@ connection grants. Their `allowedProxies` list is empty by default, so a persist
 `/v1/proxy/:service` until a provider service or `*` is explicitly granted.
 
 `allowedConnections` belongs only to stored tokens, not to deployment or Runtime policy. Omit the
-field on create, or send `[]`, for unrestricted connection access. Updates must send the field so a
+field on create, or send `[]`, to grant every connection of the token's owner. Updates must send the field so a
 PUT cannot drop an existing restriction. A non-empty list grants exact stable, opaque IDs returned
 by the connection APIs. Omitting `connectionName` on HTTP, MCP, or proxy requests selects the
 target provider's default connection, whose ID must be granted. Denied requests fail before
 credential lookup with HTTP `403` / MCP `connection_not_allowed`. Runtime discovery is filtered to
 granted credential connections; virtual `no_auth` connections do not require grants. Admin `GET /api/connections` and
-`GET /api/actions/:actionId/agent.md` stay unfiltered. Bootstrap runtime tokens and JWTs have no
-stored connection grant, so they remain unrestricted.
+`GET /api/actions/:actionId/agent.md` show every connection of the owner the request names. Bootstrap runtime
+tokens and JWTs have no owner, so they reach no connection (see [connection owners](#connection-owners)).
 
 Example: two GitHub connections (`default` and `work`) and two tokens:
 
 ```bash
 curl -s -X PUT http://localhost:3000/api/connections/github \
+  -H 'x-oo-connector-owner: local-admin' \
   -H 'content-type: application/json' \
   -d '{"authType":"api_key","values":{"apiKey":"github_pat_default"}}'
 
 curl -s -X PUT http://localhost:3000/api/connections/github \
+  -H 'x-oo-connector-owner: local-admin' \
   -H 'content-type: application/json' \
   -d '{"authType":"api_key","connectionName":"work","values":{"apiKey":"github_pat_work"}}'
 
 curl -s -X POST http://localhost:3000/api/runtime-tokens \
+  -H 'x-oo-connector-owner: local-admin' \
   -H 'content-type: application/json' \
   -d '{"name":"unrestricted","allowedActions":[],"blockedActions":[],"allowedProxies":[]}'
 
 curl -s -X POST http://localhost:3000/api/runtime-tokens \
+  -H 'x-oo-connector-owner: local-admin' \
   -H 'content-type: application/json' \
   -d '{"name":"work-only","allowedActions":[],"blockedActions":[],"allowedProxies":[],"allowedConnections":["<work-connection-id>"]}'
 ```
@@ -71,6 +75,32 @@ limitations.
 
 Admin endpoints under `/api/*`, and `/docs` use `OOMOL_CONNECT_ADMIN_TOKEN`, which the server requires.
 
+## Connection Owners
+
+Every connection, pending sign-in, runtime token, run record and idempotency record belongs to one owner. An
+owner id is an opaque, permanent string of 1 to 128 letters, digits, `.`, `_`, `:` or `-`, starting with a letter
+or digit. It is not an email address or a chat account id. Values are compared exactly.
+
+Which owner a request acts for:
+
+- A stored runtime token (`oct_...`) acts for the one owner it was created for. That never changes, and the
+  `x-oo-connector-owner` header is ignored. An empty `allowedConnections` means all of that owner's connections.
+- An administrator names exactly one owner in the `x-oo-connector-owner` header on every request that reads or
+  changes connections, sign-ins or run records, runs an action, or creates a runtime token. A missing or malformed
+  value answers `400 invalid_input`. There is no "all owners" value.
+- The static `OOMOL_CONNECT_RUNTIME_TOKEN`, JWT access tokens and the MCP OAuth legacy token have no owner. They
+  can list providers and actions, but action search and requests for connections, actions, the proxy or MCP tools answer
+  `403 connection_owner_required`, whatever headers they send.
+- With no authentication configured, the caller counts as the administrator and sends the header.
+
+Another owner's record answers exactly as one that does not exist. A sign-in callback writes only to the owner
+stored with the pending sign-in, and `Idempotency-Key` values are separate for each owner. OAuth client settings
+and the runtime policy stay global and administrator-only. Run retention is also global, so a busy owner's runs
+can push out another owner's older runs.
+
+Records written before owners existed belong to the reserved owner `local-admin`; name it to reach them. The
+database migration is one-way, so back up the database before upgrading.
+
 ## Provider Triggers
 
 Provider Triggers run through registered server operations:
@@ -86,6 +116,7 @@ A token that can only run one Trigger can be created with:
 
 ```bash
 curl -s -X POST http://localhost:3001/api/runtime-tokens \
+  -H 'x-oo-connector-owner: local-admin' \
   -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"name":"repository-trigger","allowedActions":[],"blockedActions":["*"],"allowedProxies":[],"allowedTriggers":["github.on_repo_event"],"allowedConnections":["<connection-id>"]}'
@@ -334,9 +365,9 @@ curl -s -X POST http://localhost:3000/v1/actions/github.get_current_user \
 ```
 
 The runtime trims leading and trailing whitespace from the key. The remaining value must be
-non-empty and no longer than 255 UTF-8 bytes; invalid values return `400 invalid_input`. The key
-namespace is runtime-wide rather than scoped to a bearer token, caller, or connection, so callers
-should use sufficiently unique values.
+non-empty and no longer than 255 UTF-8 bytes; invalid values return `400 invalid_input`. Each
+[owner](#connection-owners) has its own key namespace. Within one owner it is not scoped to a bearer token,
+caller, or connection, so callers should use sufficiently unique values.
 
 When this header is present, the Action input must not exceed an object/array nesting depth of 100
 levels. Deeper inputs return `400 invalid_input` before the Action is dispatched.
@@ -366,7 +397,8 @@ Each Action has a local markdown guide that includes the input schema, scopes, p
 permissions, current connection identity, and request examples:
 
 ```bash
-curl -s http://localhost:3000/api/actions/github.get_current_user/agent.md
+curl -s http://localhost:3000/api/actions/github.get_current_user/agent.md \
+  -H 'x-oo-connector-owner: local-admin'
 ```
 
 The HTTP request examples in the guide use the runtime's public origin (`OOMOL_CONNECT_ORIGIN`, see
@@ -440,8 +472,8 @@ Deployment and runtime proxy access is controlled by `OOMOL_CONNECT_ALLOWED_PROX
 independent `allowedProxies` grant that can only narrow those rules. The requested provider must be
 allowed by every configured proxy policy layer and explicitly granted to the persistent token.
 An empty token grant denies proxy access, and `OOMOL_CONNECT_BLOCKED_PROXIES="*"` disables provider
-proxies entirely. Bootstrap runtime tokens and JWTs have no stored token grant, so only the
-deployment and runtime proxy policy applies to them. Persistent token `allowedConnections` is
+proxies entirely. Bootstrap runtime tokens and JWTs have no [owner](#connection-owners), so they cannot use
+the proxy. Persistent token `allowedConnections` is
 enforced on `/v1/proxy/:service` the same way as actions: omitted alias uses that provider's
 default connection, a non-empty grant is an exact stable-ID allowlist, and ungranted connections
 return `403 connection_not_allowed` before lookup. Pure `no_auth` proxies do not require a connection

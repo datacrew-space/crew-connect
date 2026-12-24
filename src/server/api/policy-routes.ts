@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ActionPolicySnapshot } from "../../core/action-policy.ts";
 import type { IRuntimePolicyStore } from "../storage/runtime-policy-store.ts";
 import type { RuntimeTokenService } from "../storage/runtime-token-service.ts";
@@ -8,6 +9,7 @@ import { optionalString } from "../../core/cast.ts";
 import { summarizeRuntimeToken } from "../storage/runtime-token-service.ts";
 import { jsonError, readJsonBody } from "./http-utils.ts";
 import { policyRequestMaxBytes, readRuntimePolicyRules, readTokenPolicy } from "./policy-input.ts";
+import { readRequestOwner } from "./request-owner.ts";
 
 export interface PolicyRoutesOptions {
   runtimeTokens: RuntimeTokenService;
@@ -28,13 +30,14 @@ export function createPolicyRoutes({
   app.get("/runtime-tokens", async (context) => context.json(await runtimeTokens.listTokens()));
 
   app.post("/runtime-tokens", async (context) => {
+    const owner = readRequestOwner(context);
     const body = await readJsonBody(context, policyRequestMaxBytes);
     const name = optionalString(body.name);
     if (!name) {
       return jsonError(context, 400, "invalid_input", "name is required.");
     }
 
-    const created = await runtimeTokens.createToken(name, readTokenPolicy(body, true));
+    const created = await runtimeTokens.createToken(owner, name, readTokenPolicy(body, true));
     return context.json({
       token: created.token,
       record: summarizeRuntimeToken(created.record),

@@ -1,3 +1,5 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
+import type { OwnerId } from "../../owner.ts";
 import type { TriggerSubscription, TriggerStore } from "../../triggers/store.ts";
 import type { ISecretCodec } from "../secrets/secret-codec-core.ts";
 import type { RequestTransaction } from "./connection-request-store.ts";
@@ -14,18 +16,22 @@ export class SqlTriggerStore implements TriggerStore {
   }
 
   private async read(row: RuntimeRow): Promise<TriggerSubscription> {
-    return JSON.parse(await this.codec.decode(row.value as string)) as TriggerSubscription;
+    const record = JSON.parse(await this.codec.decode(row.value as string)) as TriggerSubscription;
+    // The column is authoritative: subscriptions written before owners existed carry none in their value.
+    return { ...record, ownerId: row.owner as OwnerId };
   }
 
   async list(): Promise<TriggerSubscription[]> {
-    const [rows] = await this.transaction([{ sql: "select value from trigger_subscriptions order by id", values: [] }]);
+    const [rows] = await this.transaction([
+      { sql: "select value, owner from trigger_subscriptions order by id", values: [] },
+    ]);
     return Promise.all(rows.map((row) => this.read(row)));
   }
 
   async listFlowTriggersForMaintenance(now: number, limit: number): Promise<TriggerSubscription[]> {
     const [rows] = await this.transaction([
       {
-        sql: `select value from trigger_subscriptions where mode <> 'resource-set'
+        sql: `select value, owner from trigger_subscriptions where mode <> 'resource-set'
       and status in ('active', 'deleting') and maintenance_at <= ? and (lease_until is null or lease_until <= ?)
       order by maintenance_at, id limit ?`,
         values: [now, now, limit],
@@ -36,7 +42,7 @@ export class SqlTriggerStore implements TriggerStore {
 
   async getFlowTrigger(id: string): Promise<TriggerSubscription | null> {
     const [[row]] = await this.transaction([
-      { sql: "select value from trigger_subscriptions where id = ?", values: [id] },
+      { sql: "select value, owner from trigger_subscriptions where id = ?", values: [id] },
     ]);
     return row ? this.read(row) : null;
   }
@@ -45,15 +51,18 @@ export class SqlTriggerStore implements TriggerStore {
     const value = await this.codec.encode(JSON.stringify(record));
     const [, , [row]] = await this.transaction([
       {
-        sql: "update connections set revision = revision where id = ? and revision = ? and source = 'local' returning id",
-        values: [record.connectionId, record.connectionRevision],
+        sql: "update connections set revision = revision where id = ? and owner = ? and revision = ? and source = 'local' returning id",
+        values: [record.connectionId, record.ownerId, record.connectionRevision],
       },
-      { sql: "update runtime_tokens set name = name where id = ? returning id", values: [record.tokenId] },
       {
-        sql: `insert into trigger_subscriptions (id, mode, token_id, connection_id, trigger_id, status, reconcile_at, value)
-        select ?, ?, ?, ?, ?, ?, ?, ? where exists (select 1 from connections where id = ? and revision = ? and source = 'local')
-        and (? = 'resource-set' or exists (select 1 from runtime_tokens where id = ?))
-        on conflict (id) do nothing returning value`,
+        sql: "update runtime_tokens set name = name where id = ? and owner = ? returning id",
+        values: [record.tokenId, record.ownerId],
+      },
+      {
+        sql: `insert into trigger_subscriptions (id, mode, token_id, connection_id, trigger_id, status, reconcile_at, value, owner)
+        select ?, ?, ?, ?, ?, ?, ?, ?, ? where exists (select 1 from connections where id = ? and owner = ? and revision = ? and source = 'local')
+        and (? = 'resource-set' or exists (select 1 from runtime_tokens where id = ? and owner = ?))
+        on conflict (id) do nothing returning value, owner`,
         values: [
           record.id,
           record.mode,
@@ -63,10 +72,13 @@ export class SqlTriggerStore implements TriggerStore {
           record.status,
           record.reconcileAt,
           value,
+          record.ownerId,
           record.connectionId,
+          record.ownerId,
           record.connectionRevision,
           record.mode,
           record.tokenId,
+          record.ownerId,
         ],
       },
     ]);

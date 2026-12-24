@@ -1,8 +1,10 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CatalogStore } from "../catalog-store.ts";
 import type { ConnectionService } from "../connection-service.ts";
 import type { ActionPolicySnapshot } from "../core/action-policy.ts";
 import type { RuntimeExecutionOptions } from "../core/runtime-execution.ts";
 import type { OAuthClientConfigService } from "../oauth/oauth-client-config-service.ts";
+import type { OwnerId } from "../owner.ts";
 import type { IProviderLoader } from "../providers/provider-loader.ts";
 import type { RuntimeGrant } from "../server/storage/runtime-token-service.ts";
 import type { IntegrationDefinition } from "./common/integration.ts";
@@ -38,6 +40,8 @@ interface TriggerRunnerOptions extends RuntimeExecutionOptions {
   store: TriggerStore;
 }
 export interface RunTriggerInput {
+  /** Owner whose connection the Trigger operation uses. */
+  owner: OwnerId;
   service: string;
   triggerId: string;
   connectionName?: string;
@@ -76,6 +80,7 @@ export class TriggerRunner {
       );
     const definition = await this.definition(input.service, input.triggerId);
     const target = await this.target(
+      input.owner,
       input.service,
       input.connectionName,
       input.connectionId,
@@ -173,7 +178,7 @@ export class TriggerRunner {
 
   async cleanup(record: TriggerSubscription, save: () => Promise<void>, signal: AbortSignal): Promise<void> {
     return withRuntimeExecution(this.options, { operation: "trigger", service: record.service }, async () => {
-      const target = await this.target(record.service, undefined, record.connectionId, signal);
+      const target = await this.target(record.ownerId, record.service, undefined, record.connectionId, signal);
       if (target.owner.providerAccountId !== record.providerAccountId)
         throw new ExecutionError(
           "trigger_connection_error",
@@ -242,6 +247,7 @@ export class TriggerRunner {
   }
 
   private async target(
+    owner: OwnerId,
     service: string,
     connectionName: string | undefined,
     connectionId: string | undefined,
@@ -251,6 +257,7 @@ export class TriggerRunner {
     try {
       const target = await resolveExecutionTarget({
         connections: this.options.connections,
+        owner,
         service,
         connectionName,
         connectionId,
@@ -261,7 +268,7 @@ export class TriggerRunner {
       const credential = await target.getCredential(service);
       if (!credential || credential.authType === "no_auth" || !target.summary)
         throw new ExecutionError("connection_not_found", "Trigger connection not found.", "not_found");
-      const stored = await this.options.connections.getStoredConnection(target.summary.id);
+      const stored = await this.options.connections.getStoredConnection(owner, target.summary.id);
       if (
         !stored ||
         stored.source === "saas" ||
@@ -315,6 +322,7 @@ export class TriggerRunner {
         proxy,
         scopes: credential.profile.grantedScopes,
         owner: {
+          ownerId: owner,
           service,
           connectionId: stored.id,
           connectionRevision: stored.revision,

@@ -1,7 +1,9 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CatalogStore } from "../../catalog-store.ts";
 import type { ConnectionService } from "../../connection-service.ts";
 import type { ActionPolicySnapshot } from "../../core/action-policy.ts";
 import type { ActionSearchDocument, ActionSearchIndexProvider } from "../../core/action-search.ts";
+import type { OwnerId } from "../../owner.ts";
 import type { Context } from "hono";
 
 import { Hono } from "hono";
@@ -9,6 +11,7 @@ import { ConnectionError } from "../../connection-error.ts";
 import { searchActions } from "../../core/action-search.ts";
 import { renderActionMarkdown } from "./action-markdown.ts";
 import { jsonError, notFound, readConnectionName as defaultReadConnectionName } from "./http-utils.ts";
+import { readRequestOwner } from "./request-owner.ts";
 import { mapConnectionErrorStatus } from "./runtime-api.ts";
 import { readSearchQuery, serializeActionSearchResult } from "./runtime-catalog-routes.ts";
 
@@ -30,7 +33,7 @@ export interface ConsoleCatalogRoutesOptions {
   publicOrigin: string;
   getPolicySnapshot: (context: Context) => Promise<ActionPolicySnapshot>;
   readConnectionName?: (context: Context, body?: Record<string, unknown>) => string | undefined;
-  serializeSearchResults?: (results: ActionSearchDocument[]) => Promise<unknown[]>;
+  serializeSearchResults?: (owner: OwnerId, results: ActionSearchDocument[]) => Promise<unknown[]>;
 }
 
 /** Console catalog, providers, actions and documentation routes. */
@@ -47,9 +50,9 @@ export function createConsoleCatalogRoutes({
 
   const serializeSearchResults =
     injectedSerializeSearchResults ??
-    (async (results: ActionSearchDocument[]): Promise<unknown[]> => {
+    (async (owner: OwnerId, results: ActionSearchDocument[]): Promise<unknown[]> => {
       const authenticated = new Set(
-        await connections.listAuthenticatedServices([...new Set(results.map((result) => result.service))]),
+        await connections.listAuthenticatedServices(owner, [...new Set(results.map((result) => result.service))]),
       );
       const items: unknown[] = [];
       for (const result of results) {
@@ -82,6 +85,7 @@ export function createConsoleCatalogRoutes({
   );
 
   app.get("/actions/search", async (context) => {
+    const owner = readRequestOwner(context);
     const query = readSearchQuery(context);
     if (!query.ok) {
       return jsonError(context, 400, "invalid_input", query.message);
@@ -90,6 +94,7 @@ export function createConsoleCatalogRoutes({
     const index = await actionSearch.get();
     return context.json(
       await serializeSearchResults(
+        owner,
         searchActions(index, query.q, {
           service: query.service,
           limit: query.limit,
@@ -99,6 +104,7 @@ export function createConsoleCatalogRoutes({
   });
 
   app.get("/actions/:actionId/agent.md", async (context) => {
+    const owner = readRequestOwner(context);
     const actionId = context.req.param("actionId");
     const action = await catalog.getAction(actionId);
     if (!action) return notFound(context);
@@ -108,7 +114,7 @@ export function createConsoleCatalogRoutes({
       return context.text(
         renderActionMarkdown(action, {
           transport: { kind: "http", origin: publicOrigin },
-          connection: await connections.getConnectionSummary(action.service, readConnectionName(context)),
+          connection: await connections.getConnectionSummary(owner, action.service, readConnectionName(context)),
           policy,
         }),
         200,

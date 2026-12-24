@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CatalogStore, RuntimeProviderDefinition } from "./catalog-store.ts";
 import type {
   IConnectionStore,
@@ -21,6 +22,7 @@ import type {
 } from "./core/types.ts";
 import type { MarketplacePricing, MarketplaceService } from "./marketplace/marketplace-service.ts";
 import type { IOAuthCredentialRefresher, OAuthRevocationOutcome } from "./oauth/oauth-credential-refresh-service.ts";
+import type { OwnerId } from "./owner.ts";
 import type { IProviderLoader } from "./providers/provider-loader.ts";
 
 import { ConnectionError } from "./connection-error.ts";
@@ -63,6 +65,7 @@ export interface ManagedConnectionSummary extends ConnectionSummary {
 
 /** Request body for local credential connections. */
 export interface ConnectWithCredentialInput {
+  owner: OwnerId;
   connectionName?: string;
   values?: Record<string, unknown>;
   signal?: AbortSignal;
@@ -171,8 +174,8 @@ export class ConnectionService {
     this.marketplace = input.marketplace;
   }
 
-  async listConnections(): Promise<ConnectionSummary[]> {
-    const configured = await this.store.list();
+  async listConnections(owner: OwnerId): Promise<ConnectionSummary[]> {
+    const configured = await this.store.list(owner);
     const configuredByService = new Map<string, StoredConnection[]>();
     for (const connection of configured) {
       const serviceConnections = configuredByService.get(connection.service) ?? [];
@@ -186,9 +189,9 @@ export class ConnectionService {
     );
   }
 
-  async listConnectionsByService(service: string): Promise<ConnectionSummary[]> {
+  async listConnectionsByService(owner: OwnerId, service: string): Promise<ConnectionSummary[]> {
     const provider = this.getProvider(service);
-    const connections = (await this.store.list()).filter((connection) => connection.service === service);
+    const connections = (await this.store.list(owner)).filter((connection) => connection.service === service);
     return this.summarizeProviderConnections(provider, connections, await this.loadProviderPreferences());
   }
 
@@ -233,8 +236,8 @@ export class ConnectionService {
     );
   }
 
-  async listAuthenticatedServices(services: string[]): Promise<string[]> {
-    const configured = await this.store.list();
+  async listAuthenticatedServices(owner: OwnerId, services: string[]): Promise<string[]> {
+    const configured = await this.store.list(owner);
     const authenticated = new Set(
       configured
         .filter((connection) => connection.source === "saas" || connection.credential.authType !== "no_auth")
@@ -248,12 +251,13 @@ export class ConnectionService {
   }
 
   async getConnectionSummary(
+    owner: OwnerId,
     service: string,
     connectionName?: string,
     connectionId?: string,
   ): Promise<ConnectionSummary | undefined> {
     const provider = this.getProvider(service);
-    const stored = await this.selectStoredConnection(service, connectionName, connectionId);
+    const stored = await this.selectStoredConnection(owner, service, connectionName, connectionId);
     const name = stored?.connectionName ?? normalizeConnectionName(connectionName);
     const marketplace = connectionId
       ? undefined
@@ -272,12 +276,13 @@ export class ConnectionService {
   }
 
   async resolveConnection(
+    owner: OwnerId,
     service: string,
     connectionName?: string,
     connectionId?: string,
   ): Promise<ResolvedConnection> {
     const provider = this.getProvider(service);
-    const stored = await this.selectStoredConnection(service, connectionName, connectionId);
+    const stored = await this.selectStoredConnection(owner, service, connectionName, connectionId);
     const name = stored?.connectionName ?? normalizeConnectionName(connectionName);
     const marketplace = connectionId
       ? undefined
@@ -304,10 +309,14 @@ export class ConnectionService {
     };
   }
 
-  async getCredential(service: string, connectionName?: string): Promise<ResolvedCredential | undefined> {
+  async getCredential(
+    owner: OwnerId,
+    service: string,
+    connectionName?: string,
+  ): Promise<ResolvedCredential | undefined> {
     const provider = this.getProvider(service);
     const name = normalizeConnectionName(connectionName);
-    const stored = await this.store.get(service, name);
+    const stored = await this.store.get(owner, service, name);
     if (stored?.source === "saas")
       throw new ConnectionError("unsupported_auth_type", "SaaS credentials are not available locally.");
     if (stored) {
@@ -330,13 +339,16 @@ export class ConnectionService {
    * check. Caching the promise rather than its value replays a rejection
    * identically instead of retrying it.
    */
-  forConnection(connectionName?: string): Pick<ConnectionService, "getCredential"> {
+  forConnection(
+    owner: OwnerId,
+    connectionName?: string,
+  ): { getCredential(service: string): Promise<ResolvedCredential | undefined> } {
     const resolved = new Map<string, Promise<ResolvedCredential | undefined>>();
     return {
       getCredential: (service: string) => {
         let credential = resolved.get(service);
         if (!credential) {
-          credential = this.getCredential(service, connectionName);
+          credential = this.getCredential(owner, service, connectionName);
           resolved.set(service, credential);
         }
         return credential;
@@ -409,6 +421,7 @@ export class ConnectionService {
   }
 
   async setOAuthCredential(
+    owner: OwnerId,
     service: string,
     credential: Extract<ResolvedCredential, { authType: "oauth2" }>,
     connectionNameInput?: string,
@@ -416,9 +429,16 @@ export class ConnectionService {
     retirementGeneration?: string,
   ): Promise<ConnectionSummary> {
     const connectionName = normalizeConnectionName(connectionNameInput);
-    const generation = retirementGeneration ?? (await this.store.getRetirementGeneration(service, connectionName));
+    const generation =
+      retirementGeneration ?? (await this.store.getRetirementGeneration(owner, service, connectionName));
     const storedCredential = await this.prepareOAuthCredential(service, credential, signal);
-    const stored = await this.store.setIfCurrentGeneration(service, connectionName, storedCredential, generation);
+    const stored = await this.store.setIfCurrentGeneration(
+      owner,
+      service,
+      connectionName,
+      storedCredential,
+      generation,
+    );
     if (!stored)
       throw new ConnectionError("connection_retired", "The connection was disconnected during authorization.");
     return this.createStoredConnectionSummary(
@@ -430,8 +450,8 @@ export class ConnectionService {
   }
 
   /** Capture the durable disconnect fence before sending the user to the provider. */
-  async getRetirementGeneration(service: string, connectionName?: string): Promise<string> {
-    return this.store.getRetirementGeneration(service, normalizeConnectionName(connectionName));
+  async getRetirementGeneration(owner: OwnerId, service: string, connectionName?: string): Promise<string> {
+    return this.store.getRetirementGeneration(owner, service, normalizeConnectionName(connectionName));
   }
 
   async prepareOAuthCredential(
@@ -453,12 +473,13 @@ export class ConnectionService {
   }
 
   private async selectStoredConnection(
+    owner: OwnerId,
     service: string,
     name: string | undefined,
     id: string | undefined,
   ): Promise<StoredConnection | undefined> {
-    if (!id) return this.store.get(service, normalizeConnectionName(name));
-    const connection = await this.getStoredConnection(id);
+    if (!id) return this.store.get(owner, service, normalizeConnectionName(name));
+    const connection = await this.getStoredConnection(owner, id);
     if (
       connection.service !== service ||
       (name !== undefined && connection.connectionName !== normalizeConnectionName(name))
@@ -470,18 +491,18 @@ export class ConnectionService {
     return connection;
   }
 
-  async getStoredConnection(id: string): Promise<StoredConnection> {
-    const connection = (await this.store.list()).find((item) => item.id === id);
+  async getStoredConnection(owner: OwnerId, id: string): Promise<StoredConnection> {
+    const connection = (await this.store.list(owner)).find((item) => item.id === id);
     if (!connection) throw new ConnectionError("connection_not_found", "Connection not found.");
     return connection;
   }
 
-  async listManagedConnections(): Promise<ManagedConnectionSummary[]> {
-    return (await this.store.list()).map((stored) => this.createManagedConnectionSummary(stored));
+  async listManagedConnections(owner: OwnerId): Promise<ManagedConnectionSummary[]> {
+    return (await this.store.list(owner)).map((stored) => this.createManagedConnectionSummary(stored));
   }
 
-  async getManagedConnection(id: string): Promise<ManagedConnectionSummary> {
-    return this.createManagedConnectionSummary(await this.getStoredConnection(id));
+  async getManagedConnection(owner: OwnerId, id: string): Promise<ManagedConnectionSummary> {
+    return this.createManagedConnectionSummary(await this.getStoredConnection(owner, id));
   }
 
   private createManagedConnectionSummary(stored: StoredConnection): ManagedConnectionSummary {
@@ -534,7 +555,7 @@ export class ConnectionService {
     this.assertNotCancelled(input.signal);
     const stored = expected
       ? await this.replaceCredential(expected, credential)
-      : await this.store.set(provider.service, normalizeConnectionName(input.connectionName), credential);
+      : await this.store.set(input.owner, provider.service, normalizeConnectionName(input.connectionName), credential);
     return this.createStoredConnectionSummary(provider, stored.id, stored.connectionName, credential);
   }
 
@@ -549,6 +570,7 @@ export class ConnectionService {
   }
 
   async disconnect(
+    owner: OwnerId,
     service: string,
     connectionNameInput?: string,
     options: DisconnectOptions = {},
@@ -561,13 +583,13 @@ export class ConnectionService {
     let readFailed = false;
     if (options.revoke === true) {
       try {
-        stored = await this.store.get(service, connectionName);
+        stored = await this.store.get(owner, service, connectionName);
       } catch (error) {
         readFailed = true;
         this.logger?.warn({ service, connectionName, error: describeError(error) }, "oauth token revocation skipped");
       }
     }
-    await this.store.delete(service, connectionName);
+    await this.store.delete(owner, service, connectionName);
     const revoked =
       options.revoke !== true
         ? "skipped"

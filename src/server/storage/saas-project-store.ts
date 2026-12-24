@@ -1,4 +1,6 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { StoredSaasConnection } from "../../connection-store.ts";
+import type { OwnerId } from "../../owner.ts";
 import type { ISecretCodec } from "../secrets/secret-codec-core.ts";
 import type { RequestStatement, RequestTransaction } from "./connection-request-store.ts";
 import type { RuntimeRow } from "./runtime-sql.ts";
@@ -323,6 +325,7 @@ export async function readSaasConnection(row: RuntimeRow, codec: ISecretCodec): 
   >;
   return {
     source: "saas",
+    owner: row.owner as OwnerId,
     id: row.id as string,
     revision: row.revision as string,
     service: row.service as string,

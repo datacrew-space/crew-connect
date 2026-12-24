@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { RuntimeActionHttpResult } from "../../api/runtime-api.ts";
 
 import { readFileSync } from "node:fs";
@@ -6,9 +7,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { migratedOwnerId } from "../../../owner.ts";
 import { AesGcmSecretCodec } from "../../secrets/secret-codec.ts";
 import { connectionRequestStoreTests } from "../connection-request-store.cases.ts";
 import { createDirectoryMigrationSource, defaultMigrationSource } from "../migration-source.ts";
+import { ownerSeparationTests } from "../owner-separation.cases.ts";
 import { RuntimeTokenService } from "../runtime-token-service.ts";
 import { saasProjectStoreTests, saasMaintenanceTests } from "../saas-project-store.cases.ts";
 import { triggerStoreTests } from "../trigger-store.cases.ts";
@@ -63,6 +66,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       "0016_trigger_policy.sql",
       "0017_trigger_subscriptions.sql",
       "0018_connection_retirement.sql",
+      "0019_connection_owner.sql",
     ];
     expect(entries.filter((entry) => entry.message === "sqlite migration started")).toEqual(
       migrations.map((migration) => ({ fields: { migration }, message: "sqlite migration started" })),
@@ -133,7 +137,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     const databasePath = await createDatabasePath();
     const first = new SqliteRuntimeDatabase(databasePath, { runLimit: 2 });
 
-    const connection = await first.connectionStore.set("github", "default", {
+    const connection = await first.connectionStore.set(migratedOwnerId, "github", "default", {
       authType: "api_key",
       apiKey: "github-token",
       values: { apiKey: "github-token" },
@@ -149,12 +153,14 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       secretExtra: {},
     });
     await first.oauthStateStore.set({
+      owner: migratedOwnerId,
       service: "gmail",
-      retirementGeneration: await first.connectionStore.getRetirementGeneration("gmail", "default"),
+      retirementGeneration: await first.connectionStore.getRetirementGeneration(migratedOwnerId, "gmail", "default"),
       state: "state-1",
       createdAt: "2026-06-30T00:00:00.000Z",
     });
     await first.runLogStore.add({
+      owner: migratedOwnerId,
       id: "run-1",
       service: "hackernews",
       actionId: "hackernews.get_top_stories",
@@ -167,7 +173,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     first.close();
 
     const second = new SqliteRuntimeDatabase(databasePath, { runLimit: 2 });
-    await expect(second.connectionStore.get("github", "default")).resolves.toMatchObject({
+    await expect(second.connectionStore.get(migratedOwnerId, "github", "default")).resolves.toMatchObject({
       id: connection.id,
       credential: {
         authType: "api_key",
@@ -186,9 +192,10 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       state: "state-1",
     });
     await expect(second.oauthStateStore.take("state-1")).resolves.toBeUndefined();
-    await expect(second.runLogStore.list()).resolves.toEqual({
+    await expect(second.runLogStore.list(migratedOwnerId)).resolves.toEqual({
       items: [
         {
+          owner: migratedOwnerId,
           id: "run-1",
           service: "hackernews",
           actionId: "hackernews.get_top_stories",
@@ -206,14 +213,16 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
   it("deletes OAuth states created before a cutoff", async () => {
     const database = new SqliteRuntimeDatabase(await createDatabasePath());
     await database.oauthStateStore.set({
+      owner: migratedOwnerId,
       service: "gmail",
-      retirementGeneration: await database.connectionStore.getRetirementGeneration("gmail", "default"),
+      retirementGeneration: await database.connectionStore.getRetirementGeneration(migratedOwnerId, "gmail", "default"),
       state: "expired",
       createdAt: "2026-06-30T00:00:00.000Z",
     });
     await database.oauthStateStore.set({
+      owner: migratedOwnerId,
       service: "gmail",
-      retirementGeneration: await database.connectionStore.getRetirementGeneration("gmail", "default"),
+      retirementGeneration: await database.connectionStore.getRetirementGeneration(migratedOwnerId, "gmail", "default"),
       state: "current",
       createdAt: "2026-06-30T00:00:01.000Z",
     });
@@ -235,8 +244,8 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       metadata: {},
     };
 
-    const created = await database.connectionStore.set("github", "default", credential);
-    const updated = await database.connectionStore.set("github", "default", {
+    const created = await database.connectionStore.set(migratedOwnerId, "github", "default", credential);
+    const updated = await database.connectionStore.set(migratedOwnerId, "github", "default", {
       ...credential,
       apiKey: "updated-token",
     });
@@ -260,13 +269,13 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
         credential: { ...credential, apiKey: "second-refreshed-token" },
       }),
     ).resolves.toBe(false);
-    await expect(database.connectionStore.get("github", "default")).resolves.toMatchObject({
+    await expect(database.connectionStore.get(migratedOwnerId, "github", "default")).resolves.toMatchObject({
       id: updated.id,
       credential: { apiKey: "refreshed-token" },
     });
 
-    await database.connectionStore.delete("github", "default");
-    const recreated = await database.connectionStore.set("github", "default", credential);
+    await database.connectionStore.delete(migratedOwnerId, "github", "default");
+    const recreated = await database.connectionStore.set(migratedOwnerId, "github", "default", credential);
     expect(recreated.id).not.toBe(updated.id);
     await expect(
       database.connectionStore.updateCredential({
@@ -274,7 +283,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
         credential: { ...credential, apiKey: "stale-refreshed-token" },
       }),
     ).resolves.toBe(false);
-    await expect(database.connectionStore.get("github", "default")).resolves.toMatchObject({
+    await expect(database.connectionStore.get(migratedOwnerId, "github", "default")).resolves.toMatchObject({
       id: recreated.id,
       credential: { apiKey: "github-token" },
     });
@@ -285,6 +294,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     const databasePath = await createDatabasePath();
     const first = new SqliteRuntimeDatabase(databasePath);
     const claim = {
+      owner: migratedOwnerId,
       keyHash: "key-hash",
       requestHash: "request-hash",
       claimId: "claim-1",
@@ -302,6 +312,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     const response = successResponse({ executionId: "execution-1" });
     await expect(
       first.idempotencyStore.complete({
+        owner: migratedOwnerId,
         keyHash: claim.keyHash,
         requestHash: claim.requestHash,
         claimId: claim.claimId,
@@ -311,6 +322,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     ).resolves.toBe(true);
     await expect(
       first.idempotencyStore.complete({
+        owner: migratedOwnerId,
         keyHash: claim.keyHash,
         requestHash: claim.requestHash,
         claimId: claim.claimId,
@@ -331,6 +343,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
   it("rejects malformed persisted idempotency responses", async () => {
     const databasePath = await createDatabasePath();
     const claim = {
+      owner: migratedOwnerId,
       keyHash: "key-hash",
       requestHash: "request-hash",
       claimId: "claim-1",
@@ -366,6 +379,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     const first = new SqliteRuntimeDatabase(databasePath);
     const second = new SqliteRuntimeDatabase(databasePath);
     const claim = {
+      owner: migratedOwnerId,
       keyHash: "key-hash",
       requestHash: "request-hash",
       now: "2026-06-30T00:00:00.000Z",
@@ -386,6 +400,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     const databasePath = await createDatabasePath();
     const database = new SqliteRuntimeDatabase(databasePath);
     const first = {
+      owner: migratedOwnerId,
       keyHash: "key-hash",
       requestHash: "request-hash",
       claimId: "claim-1",
@@ -405,6 +420,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     await expect(database.idempotencyStore.claim(second)).resolves.toEqual({ kind: "acquired" });
     await expect(
       database.idempotencyStore.complete({
+        owner: migratedOwnerId,
         keyHash: first.keyHash,
         requestHash: first.requestHash,
         claimId: first.claimId,
@@ -414,6 +430,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     ).resolves.toBe(false);
     await expect(
       database.idempotencyStore.complete({
+        owner: migratedOwnerId,
         keyHash: second.keyHash,
         requestHash: second.requestHash,
         claimId: second.claimId,
@@ -442,7 +459,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     await database.runLogStore.add(createRun("run-2", "2026-06-30T00:00:01.000Z"));
     await database.runLogStore.add(createRun("run-3", "2026-06-30T00:00:02.000Z"));
 
-    await expect(database.runLogStore.list()).resolves.toMatchObject({
+    await expect(database.runLogStore.list(migratedOwnerId)).resolves.toMatchObject({
       items: [{ id: "run-3" }, { id: "run-2" }],
     });
     database.close();
@@ -456,11 +473,11 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     await database.runLogStore.add(createRun("run-2", "2026-06-30T00:00:01.000Z"));
     await database.runLogStore.add(createRun("run-3", "2026-06-30T00:00:02.000Z"));
 
-    const first = await database.runLogStore.list({ limit: 2 });
+    const first = await database.runLogStore.list(migratedOwnerId, { limit: 2 });
     expect(first.items.map((run) => run.id)).toEqual(["run-3", "run-2"]);
     expect(first.nextCursor).toBeTruthy();
 
-    const second = await database.runLogStore.list({ limit: 2, cursor: first.nextCursor });
+    const second = await database.runLogStore.list(migratedOwnerId, { limit: 2, cursor: first.nextCursor });
     expect(second.items.map((run) => run.id)).toEqual(["run-1"]);
     expect(second.nextCursor).toBeUndefined();
     database.close();
@@ -474,11 +491,15 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     await database.runLogStore.add(createRun("hackernews-1", "2026-06-30T00:00:01.000Z", "news.get_top_stories"));
     await database.runLogStore.add(createRun("gmail-2", "2026-06-30T00:00:02.000Z", "mail.list_threads", "gmail"));
 
-    const first = await database.runLogStore.list({ service: "gmail", limit: 1 });
+    const first = await database.runLogStore.list(migratedOwnerId, { service: "gmail", limit: 1 });
     expect(first.items.map((run) => run.id)).toEqual(["gmail-2"]);
     expect(first.nextCursor).toBeTruthy();
 
-    const second = await database.runLogStore.list({ service: "gmail", limit: 1, cursor: first.nextCursor });
+    const second = await database.runLogStore.list(migratedOwnerId, {
+      service: "gmail",
+      limit: 1,
+      cursor: first.nextCursor,
+    });
     expect(second.items.map((run) => run.id)).toEqual(["gmail-1"]);
     expect(second.nextCursor).toBeUndefined();
     database.close();
@@ -497,10 +518,10 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     await database.runLogStore.add(match);
 
     await expect(
-      database.runLogStore.list({ actionId: "gmail.send_message", caller: "mcp", ok: false }),
+      database.runLogStore.list(migratedOwnerId, { actionId: "gmail.send_message", caller: "mcp", ok: false }),
     ).resolves.toMatchObject({ items: [{ id: "run-match" }] });
-    await expect(database.runLogStore.get("run-match")).resolves.toEqual(match);
-    await expect(database.runLogStore.get("missing")).resolves.toBeUndefined();
+    await expect(database.runLogStore.get(migratedOwnerId, "run-match")).resolves.toEqual(match);
+    await expect(database.runLogStore.get(migratedOwnerId, "missing")).resolves.toBeUndefined();
     database.close();
   });
 
@@ -543,6 +564,14 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       "0009_runtime_token_proxy.sql",
       "0010_connection_revision.sql",
       "0011_runtime_token_connection_scope.sql",
+      "0012_marketplace.sql",
+      "0013_connection_requests.sql",
+      "0014_saas_project.sql",
+      "0015_saas_cleanup_runtime.sql",
+      "0016_trigger_policy.sql",
+      "0017_trigger_subscriptions.sql",
+      "0018_connection_retirement.sql",
+      "0019_connection_owner.sql",
     ]) {
       raw.exec(readFileSync(new URL(`../../../../migrations/${migration}`, import.meta.url), "utf8"));
     }
@@ -557,7 +586,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     await expect(store.add(createRun("run-2", "2026-06-30T00:00:01.000Z"))).resolves.toEqual({
       retentionApplied: false,
     });
-    await expect(store.get("run-2")).resolves.toMatchObject({ id: "run-2" });
+    await expect(store.get(migratedOwnerId, "run-2")).resolves.toMatchObject({ id: "run-2" });
     raw.close();
   });
 
@@ -603,13 +632,13 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     legacy.close();
 
     const migrated = new SqliteRuntimeDatabase(databasePath, { runLimit: 5 });
-    await expect(migrated.runLogStore.list({ service: "github" })).resolves.toMatchObject({
+    await expect(migrated.runLogStore.list(migratedOwnerId, { service: "github" })).resolves.toMatchObject({
       items: [{ id: "legacy-github", service: "github" }],
     });
-    const migratedConnection = await migrated.connectionStore.get("github", "default");
+    const migratedConnection = await migrated.connectionStore.get(migratedOwnerId, "github", "default");
     expect(migratedConnection).toMatchObject({ credential: { apiKey: "legacy-token" } });
     expect(migratedConnection?.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    await expect(migrated.runLogStore.get("legacy-github")).resolves.toMatchObject({
+    await expect(migrated.runLogStore.get(migratedOwnerId, "legacy-github")).resolves.toMatchObject({
       connectionId: migratedConnection?.id,
     });
     await expect(migrated.runtimeTokenStore.list()).resolves.toMatchObject([
@@ -624,6 +653,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     await expect(migrated.runtimePolicyStore.get()).resolves.toBeUndefined();
     await expect(
       migrated.idempotencyStore.claim({
+        owner: migratedOwnerId,
         keyHash: "key-hash",
         requestHash: "request-hash",
         claimId: "claim-1",
@@ -681,7 +711,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       secretCodec: new AesGcmSecretCodec("local-test-key"),
     });
 
-    await first.connectionStore.set("github", "default", {
+    await first.connectionStore.set(migratedOwnerId, "github", "default", {
       authType: "api_key",
       apiKey: "github-token",
       values: { apiKey: "github-token" },
@@ -689,6 +719,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       metadata: {},
     });
     const claim = {
+      owner: migratedOwnerId,
       keyHash: "key-hash",
       requestHash: "request-hash",
       claimId: "claim-1",
@@ -697,6 +728,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     };
     await first.idempotencyStore.claim(claim);
     await first.idempotencyStore.complete({
+      owner: migratedOwnerId,
       keyHash: claim.keyHash,
       requestHash: claim.requestHash,
       claimId: claim.claimId,
@@ -711,7 +743,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     const second = new SqliteRuntimeDatabase(databasePath, {
       secretCodec: new AesGcmSecretCodec("local-test-key"),
     });
-    await expect(second.connectionStore.get("github", "default")).resolves.toMatchObject({
+    await expect(second.connectionStore.get(migratedOwnerId, "github", "default")).resolves.toMatchObject({
       credential: {
         authType: "api_key",
         apiKey: "github-token",
@@ -730,8 +762,13 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       secretCodec: new AesGcmSecretCodec("local-test-key"),
     });
     await encrypted.oauthStateStore.set({
+      owner: migratedOwnerId,
       service: "github",
-      retirementGeneration: await encrypted.connectionStore.getRetirementGeneration("github", "default"),
+      retirementGeneration: await encrypted.connectionStore.getRetirementGeneration(
+        migratedOwnerId,
+        "github",
+        "default",
+      ),
       state: "state-encrypted",
       createdAt: "2026-06-30T00:00:00.000Z",
       clientConfig: {
@@ -764,10 +801,13 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     };
     const raw = new DatabaseSync(databasePath);
     raw
-      .prepare("insert into oauth_states (state, value, created_at) values (?, ?, ?)")
-      .run(plainState.state, JSON.stringify(plainState), plainState.createdAt);
+      .prepare("insert into oauth_states (state, value, created_at, owner) values (?, ?, ?, ?)")
+      .run(plainState.state, JSON.stringify(plainState), plainState.createdAt, migratedOwnerId);
     raw.close();
-    await expect(legacy.oauthStateStore.take("state-legacy")).resolves.toEqual(plainState);
+    await expect(legacy.oauthStateStore.take("state-legacy")).resolves.toEqual({
+      ...plainState,
+      owner: migratedOwnerId,
+    });
     legacy.close();
   });
 
@@ -776,7 +816,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     const database = new SqliteRuntimeDatabase(databasePath);
     const tokens = new RuntimeTokenService(database.runtimeTokenStore);
 
-    const created = await tokens.createToken("Claude Desktop", {
+    const created = await tokens.createToken(migratedOwnerId, "Claude Desktop", {
       allowedActions: ["github.*"],
       blockedActions: ["github.delete_repository"],
       allowedProxies: ["github"],
@@ -837,8 +877,8 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     try {
       const store = database.runtimeTokenStore;
       const tokens = new RuntimeTokenService(store);
-      const first = await tokens.createToken("First");
-      const second = await tokens.createToken("Second");
+      const first = await tokens.createToken(migratedOwnerId, "First");
+      const second = await tokens.createToken(migratedOwnerId, "Second");
       const earlier = "2026-09-30T00:00:00.000Z";
       const later = "2026-09-30T00:01:00.000Z";
 
@@ -869,7 +909,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     let tokenId: string;
     try {
       const tokens = new RuntimeTokenService(first.runtimeTokenStore);
-      const created = await tokens.createToken("Shared");
+      const created = await tokens.createToken(migratedOwnerId, "Shared");
       token = created.token;
       tokenId = created.record.id;
       await expect(tokens.verifyToken(token)).resolves.toBe(true);
@@ -883,7 +923,12 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
           allowedConnections: ["example:work"],
         };
         await second.runtimeTokenStore.updatePolicy(tokenId, policy);
-        await expect(tokens.resolveToken(token)).resolves.toEqual({ tokenId, ...policy, allowedTriggers: [] });
+        await expect(tokens.resolveToken(token)).resolves.toEqual({
+          owner: migratedOwnerId,
+          tokenId,
+          ...policy,
+          allowedTriggers: [],
+        });
       } finally {
         second.close();
       }
@@ -914,7 +959,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     const databasePath = await createDatabasePath();
     const database = new SqliteRuntimeDatabase(databasePath);
     const tokens = new RuntimeTokenService(database.runtimeTokenStore);
-    const created = await tokens.createToken("Open token");
+    const created = await tokens.createToken(migratedOwnerId, "Open token");
     expect(created.record.allowedConnections).toEqual([]);
     await expect(tokens.listTokens()).resolves.toMatchObject([{ allowedConnections: [] }]);
     await expect(tokens.resolveToken(created.token)).resolves.toMatchObject({ allowedConnections: [] });
@@ -946,7 +991,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
   it("resets runtime data", async () => {
     const databasePath = await createDatabasePath();
     const database = new SqliteRuntimeDatabase(databasePath);
-    await database.connectionStore.set("github", "default", {
+    await database.connectionStore.set(migratedOwnerId, "github", "default", {
       authType: "api_key",
       apiKey: "github-token",
       values: { apiKey: "github-token" },
@@ -964,6 +1009,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       updatedAt: "2026-07-20T00:00:00.000Z",
     });
     await database.idempotencyStore.claim({
+      owner: migratedOwnerId,
       keyHash: "key-hash",
       requestHash: "request-hash",
       claimId: "claim-1",
@@ -973,11 +1019,12 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
 
     database.resetRuntimeData();
 
-    await expect(database.connectionStore.get("github", "default")).resolves.toBeUndefined();
-    await expect(database.runLogStore.list()).resolves.toEqual({ items: [] });
+    await expect(database.connectionStore.get(migratedOwnerId, "github", "default")).resolves.toBeUndefined();
+    await expect(database.runLogStore.list(migratedOwnerId)).resolves.toEqual({ items: [] });
     await expect(database.runtimePolicyStore.get()).resolves.toBeUndefined();
     await expect(
       database.idempotencyStore.claim({
+        owner: migratedOwnerId,
         keyHash: "key-hash",
         requestHash: "request-hash",
         claimId: "claim-2",
@@ -994,8 +1041,8 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       secretCodec: new AesGcmSecretCodec("old-key"),
     });
     const tokens = new RuntimeTokenService(database.runtimeTokenStore);
-    const token = await tokens.createToken("Claude Desktop");
-    const connection = await database.connectionStore.set("github", "default", {
+    const token = await tokens.createToken(migratedOwnerId, "Claude Desktop");
+    const connection = await database.connectionStore.set(migratedOwnerId, "github", "default", {
       authType: "api_key",
       apiKey: "github-token",
       values: { apiKey: "github-token" },
@@ -1005,6 +1052,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     const triggerRecord = {
       id: "rotation-trigger",
       mode: "webhook" as const,
+      ownerId: migratedOwnerId,
       tokenId: token.record.id,
       service: "github",
       connectionId: connection.id,
@@ -1030,8 +1078,9 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       secretExtra: {},
     });
     await database.oauthStateStore.set({
+      owner: migratedOwnerId,
       service: "gmail",
-      retirementGeneration: await database.connectionStore.getRetirementGeneration("gmail", "default"),
+      retirementGeneration: await database.connectionStore.getRetirementGeneration(migratedOwnerId, "gmail", "default"),
       state: "state-rotation",
       createdAt: "2026-06-30T00:00:00.000Z",
       clientConfig: {
@@ -1043,6 +1092,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       },
     });
     const claim = {
+      owner: migratedOwnerId,
       keyHash: "key-hash",
       requestHash: "request-hash",
       claimId: "claim-1",
@@ -1051,6 +1101,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     };
     await database.idempotencyStore.claim(claim);
     await database.idempotencyStore.complete({
+      owner: migratedOwnerId,
       keyHash: claim.keyHash,
       requestHash: claim.requestHash,
       claimId: claim.claimId,
@@ -1064,7 +1115,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     const withOldKey = new SqliteRuntimeDatabase(databasePath, {
       secretCodec: new AesGcmSecretCodec("old-key"),
     });
-    await expect(withOldKey.connectionStore.get("github", "default")).rejects.toThrow();
+    await expect(withOldKey.connectionStore.get(migratedOwnerId, "github", "default")).rejects.toThrow();
     await expect(withOldKey.triggerStore.getFlowTrigger(triggerRecord.id)).rejects.toThrow();
     await expect(withOldKey.idempotencyStore.claim({ ...claim, claimId: "claim-2" })).rejects.toThrow();
     withOldKey.close();
@@ -1072,7 +1123,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     const withNewKey = new SqliteRuntimeDatabase(databasePath, {
       secretCodec: new AesGcmSecretCodec("new-key"),
     });
-    await expect(withNewKey.connectionStore.get("github", "default")).resolves.toMatchObject({
+    await expect(withNewKey.connectionStore.get(migratedOwnerId, "github", "default")).resolves.toMatchObject({
       credential: {
         authType: "api_key",
         apiKey: "github-token",
@@ -1086,7 +1137,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       clientConfig: { clientSecret: "state-client-secret" },
     });
     await expect(withNewKey.runtimeTokenStore.list()).resolves.toMatchObject([{ id: token.record.id }]);
-    await expect(withNewKey.runLogStore.list()).resolves.toMatchObject({ items: [{ id: "run-1" }] });
+    await expect(withNewKey.runLogStore.list(migratedOwnerId)).resolves.toMatchObject({ items: [{ id: "run-1" }] });
     await expect(withNewKey.idempotencyStore.claim({ ...claim, claimId: "claim-3" })).resolves.toEqual({
       kind: "completed",
       response: successResponse({ token: "rotated-idempotency-secret" }),
@@ -1103,6 +1154,7 @@ async function createDatabasePath(): Promise<string> {
 
 function createRun(id: string, startedAt: string, actionId = "hackernews.get_top_stories", service = "hackernews") {
   return {
+    owner: migratedOwnerId,
     id,
     service,
     actionId,
@@ -1144,6 +1196,7 @@ describe("SQLite connection requests", () => {
     database.close();
   });
   connectionRequestStoreTests(() => database);
+  ownerSeparationTests(() => database);
   triggerStoreTests(() => database);
   saasProjectStoreTests(() => database);
 });
@@ -1156,10 +1209,10 @@ it("rolls back credential writes when the request success update fails and recov
   const request = {
     connectionRequestId: "request",
     state: "state",
-    owner: "admin",
+    owner: migratedOwnerId,
     service: "github",
     connectionName: "new",
-    retirementGeneration: await database.connectionStore.getRetirementGeneration("github", "new"),
+    retirementGeneration: await database.connectionStore.getRetirementGeneration(migratedOwnerId, "github", "new"),
     createdAt: new Date().toISOString(),
     expiresAt: new Date(Date.now() + 60_000).toISOString(),
     clientConfig: { service: "github", clientId: "id", clientSecret: "client-secret", extra: {}, secretExtra: {} },
@@ -1181,17 +1234,17 @@ it("rolls back credential writes when the request success update fails and recov
       metadata: {},
     };
     await expect(database.connectionRequestStore.complete(request, credential)).rejects.toThrow("injected failure");
-    expect(await database.connectionStore.list()).toEqual([]);
-    expect(await database.connectionRequestStore.get("request", "admin")).toMatchObject({
+    expect(await database.connectionStore.list(migratedOwnerId)).toEqual([]);
+    expect(await database.connectionRequestStore.get("request", migratedOwnerId)).toMatchObject({
       status: "initiated",
       appId: null,
     });
     inspect.exec("drop trigger fail_request_success");
     await database.connectionRequestStore.complete(request, credential);
-    const result = await database.connectionRequestStore.get("request", "admin");
+    const result = await database.connectionRequestStore.get("request", migratedOwnerId);
     database.close();
     database = new SqliteRuntimeDatabase(databasePath, { secretCodec: codec });
-    expect(await database.connectionRequestStore.get("request", "admin")).toEqual(result);
+    expect(await database.connectionRequestStore.get("request", migratedOwnerId)).toEqual(result);
     expect(result?.status).toBe("connected");
     expect(inspect.prepare("select value from connection_requests").get()?.value).toBeNull();
   } finally {
@@ -1208,10 +1261,10 @@ it("rotates pending connection-request secrets together with the runtime credent
   const request = {
     connectionRequestId: "rotate",
     state: "rotate-state",
-    owner: "admin",
+    owner: migratedOwnerId,
     service: "github",
     connectionName: "new",
-    retirementGeneration: await database.connectionStore.getRetirementGeneration("github", "new"),
+    retirementGeneration: await database.connectionStore.getRetirementGeneration(migratedOwnerId, "github", "new"),
     createdAt: new Date().toISOString(),
     expiresAt: new Date(Date.now() + 60_000).toISOString(),
     clientConfig: { service: "github", clientId: "client", clientSecret: "secret", extra: {}, secretExtra: {} },
@@ -1261,7 +1314,7 @@ it("upgrades old connections as local and refuses unencrypted SaaS configuration
     .run("legacy", "revision", "public", "default", JSON.stringify({ authType: "no_auth" }), new Date().toISOString());
   const upgraded = new SqliteRuntimeDatabase(path);
   try {
-    expect(await upgraded.connectionStore.get("public", "default")).toMatchObject({
+    expect(await upgraded.connectionStore.get(migratedOwnerId, "public", "default")).toMatchObject({
       id: "legacy",
       revision: "revision",
       credential: { authType: "no_auth" },
@@ -1293,7 +1346,7 @@ it("rolls back a SaaS reconnect and its cleanup when the terminal request write 
     const pending = {
       connectionRequestId: "first",
       connectionId: "connection",
-      owner: "admin",
+      owner: migratedOwnerId,
       service: "github",
       connectionName: "default",
       managedProjectId: project.id,
@@ -1312,7 +1365,7 @@ it("rolls back a SaaS reconnect and its cleanup when the terminal request write 
     await database.connectionRequestStore.saveSaasRequest(first, "remote-first");
     await database.connectionRequestStore.saveSaasCandidate(first, candidate);
     await database.connectionRequestStore.completeSaas(first);
-    const original = (await database.connectionStore.get("github", "default"))!;
+    const original = (await database.connectionStore.get(migratedOwnerId, "github", "default"))!;
     const next = await database.connectionRequestStore.createSaas({
       ...pending,
       connectionRequestId: "second",
@@ -1328,12 +1381,12 @@ it("rolls back a SaaS reconnect and its cleanup when the terminal request write 
       "create trigger fail_saas_success before update of status on connection_requests when new.status = 'connected' begin select raise(abort, 'injected failure'); end",
     );
     await expect(database.connectionRequestStore.completeSaas(next)).rejects.toThrow("injected failure");
-    expect(await database.connectionStore.get("github", "default")).toEqual(original);
+    expect(await database.connectionStore.get(migratedOwnerId, "github", "default")).toEqual(original);
     expect(await database.saasProjectStore.claimCleanup(Date.now())).toBeUndefined();
     raw.exec("drop trigger fail_saas_success");
     database.close();
     database = new SqliteRuntimeDatabase(path, { secretCodec: codec });
-    const recovered = await database.connectionRequestStore.claimSaas("second", "admin", Date.now() + 46_000);
+    const recovered = await database.connectionRequestStore.claimSaas("second", migratedOwnerId, Date.now() + 46_000);
     expect(await database.connectionRequestStore.completeSaas(recovered!)).toBe("connected");
     expect((await database.saasProjectStore.claimCleanup(Date.now()))?.connectedAccountId).toBe("old-account");
   } finally {

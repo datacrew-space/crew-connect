@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { TokenPolicy } from "../../../core/action-policy.ts";
 import type {
   IMarketplaceStore,
@@ -5,6 +6,7 @@ import type {
   StoredMarketplaceConfig,
 } from "../../../marketplace/marketplace-service.ts";
 import type { IOAuthClientConfigStore, OAuthClientConfig } from "../../../oauth/oauth-client-config-service.ts";
+import type { OwnerId } from "../../../owner.ts";
 import type { D1DatabaseBinding } from "../../cloudflare/cloudflare-bindings.ts";
 import type { ISecretCodec } from "../../secrets/secret-codec-core.ts";
 import type { RequestTransaction } from "../connection-request-store.ts";
@@ -179,7 +181,7 @@ export class D1RuntimeTokenStore implements IRuntimeTokenStore {
         insert into runtime_tokens (
           ${runtimeTokenColumns}
         )
-        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
       )
       .bind(
@@ -193,6 +195,7 @@ export class D1RuntimeTokenStore implements IRuntimeTokenStore {
         JSON.stringify(record.allowedTriggers ?? []),
         record.createdAt,
         record.lastUsedAt ?? null,
+        record.owner,
       )
       .run();
   }
@@ -306,17 +309,17 @@ export class D1IdempotencyStore implements IIdempotencyStore {
         .prepare(
           `
           insert into idempotency_records (
-            key_hash, claim_id, request_hash, state, response_value, created_at, expires_at
+            owner, key_hash, claim_id, request_hash, state, response_value, created_at, expires_at
           )
-          values (?, ?, ?, 'in_progress', null, ?, ?)
-          on conflict(key_hash) do nothing
+          values (?, ?, ?, ?, 'in_progress', null, ?, ?)
+          on conflict(owner, key_hash) do nothing
           returning claim_id
         `,
         )
-        .bind(input.keyHash, input.claimId, input.requestHash, input.now, input.expiresAt),
+        .bind(input.owner, input.keyHash, input.claimId, input.requestHash, input.now, input.expiresAt),
       this.database
-        .prepare("select request_hash, state, response_value from idempotency_records where key_hash = ?")
-        .bind(input.keyHash),
+        .prepare("select request_hash, state, response_value from idempotency_records where owner = ? and key_hash = ?")
+        .bind(input.owner, input.keyHash),
     ]);
 
     // Only this claim's insert returns a row; a conflicting insert returns none
@@ -351,6 +354,7 @@ export class D1IdempotencyStore implements IIdempotencyStore {
         where key_hash = ?
           and claim_id = ?
           and request_hash = ?
+          and owner = ?
           and state = 'in_progress'
       `,
       )
@@ -360,6 +364,7 @@ export class D1IdempotencyStore implements IIdempotencyStore {
         input.keyHash,
         input.claimId,
         input.requestHash,
+        input.owner,
       )
       .run();
     return (result.meta.changes ?? 0) > 0;
@@ -379,8 +384,8 @@ export class D1RunLogStore implements IRunLogStore {
     await this.database
       .prepare(
         `
-        insert into runs (id, service, action_id, caller, started_at, completed_at, ok, value)
-        values (?, ?, ?, ?, ?, ?, ?, ?)
+        insert into runs (owner, id, service, action_id, caller, started_at, completed_at, ok, value)
+        values (?, ?, ?, ?, ?, ?, ?, ?, ?)
         on conflict(id) do update set
           service = excluded.service,
           action_id = excluded.action_id,
@@ -392,6 +397,7 @@ export class D1RunLogStore implements IRunLogStore {
       `,
       )
       .bind(
+        run.owner,
         run.id,
         run.service,
         run.actionId,
@@ -423,16 +429,17 @@ export class D1RunLogStore implements IRunLogStore {
     }
   }
 
-  async get(id: string): Promise<RunLog | undefined> {
+  async get(owner: OwnerId, id: string): Promise<RunLog | undefined> {
     const row = await this.database
-      .prepare("select service, value from runs where id = ?")
-      .bind(id)
+      .prepare("select service, owner, value from runs where owner = ? and id = ?")
+      .bind(owner, id)
       .first<RuntimeRow>();
     return row ? readRunLogRow(row) : undefined;
   }
 
-  async list(input: RunLogListInput = {}): Promise<RunLogPage> {
+  async list(owner: OwnerId, input: RunLogListInput = {}): Promise<RunLogPage> {
     return listRunLogs(
+      owner,
       input,
       this.limit,
       () => "?",

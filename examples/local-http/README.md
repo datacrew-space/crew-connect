@@ -5,13 +5,26 @@ Start the local runtime:
 ```bash
 export OOMOL_CONNECT_ADMIN_TOKEN="$(openssl rand -hex 32)"
 export OOMOL_CONNECT_ENCRYPTION_KEY="$(openssl rand -hex 32)"
-export OOMOL_CONNECT_RUNTIME_TOKEN="$(openssl rand -hex 32)"
 npm run dev
 ```
 
 The server requires bearer tokens. Set `OOMOL_CONNECT_ADMIN_TOKEN` for examples that configure
-connections or OAuth clients. Set `OOMOL_CONNECT_RUNTIME_TOKEN` for examples that run `/v1`
-actions.
+connections or OAuth clients. They act for the owner named in `OOMOL_CONNECT_OWNER` (`local-admin`
+when unset). Examples that run `/v1` actions need a stored runtime token for that owner, because the
+static `OOMOL_CONNECT_RUNTIME_TOKEN` of the server has no connections:
+
+```bash
+curl -s -X POST http://localhost:3000/api/runtime-tokens \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
+  -H "x-oo-connector-owner: local-admin" \
+  -H "content-type: application/json" \
+  -d '{"name":"examples","allowedActions":["*"],"blockedActions":[],"allowedProxies":[],"allowedConnections":[]}'
+export OOMOL_CONNECT_RUNTIME_TOKEN="<the token from that response>"
+```
+
+Export it only in the shell that sends requests. A server started with `OOMOL_CONNECT_RUNTIME_TOKEN` set treats
+that value as its static runtime token, which has no owner, so the token's requests answer
+`403 connection_owner_required`. Run `unset OOMOL_CONNECT_RUNTIME_TOKEN` before starting the server in such a shell.
 
 Run a no-auth Hacker News action:
 

@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ConsentDescription } from "@cloudflare/workers-oauth-provider";
 
 /** Render only escaped client metadata; the browser posts the opaque consent handle. */
@@ -27,6 +28,8 @@ ${details.redirectIsLoopback ? "<p>This sends access to an app on your computer.
 <form method="post" action="/oauth/mcp/authorize"><input type="hidden" name="handle" value="${escapeHtml(handle)}">
 <label for="admin-token">Administrator token</label><input id="admin-token" type="password" name="admin_token" autocomplete="off" required maxlength="1024">
 <small>Your administrator token stays with OpenConnector and is never sent to the client.</small>
+<label for="owner">Owner id</label><input id="owner" type="text" name="owner" autocomplete="off" required maxlength="128">
+<small>The client uses only this owner's connections.</small>
 <p><button name="decision" value="approve">Allow access</button><button name="decision" value="deny" formnovalidate>Deny</button></p></form></main></body></html>`;
 }
 

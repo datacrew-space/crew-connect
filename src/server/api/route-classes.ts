@@ -1,11 +1,13 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { MiddlewareHandler } from "hono";
 
 import { matchedRoutes } from "hono/route";
 import { notFound } from "./http-utils.ts";
 
 /**
- * Who may reach a route. `owner-scoped` needs a runtime or administrator credential (records carry no owner yet),
- * `admin-only` needs the administrator token, `public` needs none, and `disabled` answers 404 to everyone.
+ * Who may reach a route. `owner-scoped` needs a runtime or administrator credential, `admin-only` needs the
+ * administrator token, `public` needs none, and `disabled` answers 404 to everyone. A class only says who is let in:
+ * a route that touches owner records also reads one owner with `readRequestOwner`.
  */
 export type RouteClass = "public" | "owner-scoped" | "admin-only" | "disabled";
 

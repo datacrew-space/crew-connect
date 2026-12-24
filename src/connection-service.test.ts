@@ -1,9 +1,11 @@
-import type { IConnectionStore, StoredConnection } from "./connection-store.ts";
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
+import type { IConnectionStore, StoredConnection, StoredSaasConnection } from "./connection-store.ts";
 import type { ProviderHttpAttempt, ProviderHttpDispatchOptions } from "./core/provider-http-dispatch.ts";
 import type { ActionExecutor, CredentialValidators, ProviderDefinition, ResolvedCredential } from "./core/types.ts";
 import type { MarketplaceService } from "./marketplace/marketplace-service.ts";
 import type { OAuthClientConfig } from "./oauth/oauth-client-config-service.ts";
 import type { IOAuthCredentialRefresher } from "./oauth/oauth-credential-refresh-service.ts";
+import type { OwnerId } from "./owner.ts";
 import type { IProviderLoader } from "./providers/provider-loader.ts";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +14,7 @@ import { ConnectionError } from "./connection-error.ts";
 import { ConnectionService } from "./connection-service.ts";
 import { OAuthClientConfigService } from "./oauth/oauth-client-config-service.ts";
 import { OAuthCredentialRefreshService } from "./oauth/oauth-credential-refresh-service.ts";
+import { migratedOwnerId } from "./owner.ts";
 
 const hackernewsProvider: ProviderDefinition = {
   service: "hackernews",
@@ -141,6 +144,7 @@ describe("ConnectionService", () => {
 
     await expect(
       service.connectWithCustomCredential("catalog_only", {
+        owner: migratedOwnerId,
         values: {
           host: "localhost",
           password: "secret",
@@ -151,14 +155,14 @@ describe("ConnectionService", () => {
       message: "Catalog Only is not available in this runtime.",
     });
 
-    await expect(service.listConnections()).resolves.toEqual([]);
+    await expect(service.listConnections(migratedOwnerId)).resolves.toEqual([]);
   });
 
   it("exposes no_auth providers as virtual connections", async () => {
     const service = createService([hackernewsProvider]);
 
-    await expect(service.getCredential("hackernews")).resolves.toEqual({ authType: "no_auth" });
-    await expect(service.listConnections()).resolves.toEqual([
+    await expect(service.getCredential(migratedOwnerId, "hackernews")).resolves.toEqual({ authType: "no_auth" });
+    await expect(service.listConnections(migratedOwnerId)).resolves.toEqual([
       {
         id: "hackernews:default",
         service: "hackernews",
@@ -200,13 +204,14 @@ describe("ConnectionService", () => {
       store: new MemoryConnectionStore(),
     });
     await service.connectWithApiKey("uptimerobot", {
+      owner: migratedOwnerId,
       values: {
         apiKey: "test-key",
         accountId: "account-1",
       },
     });
 
-    const summaries = await service.listConnections();
+    const summaries = await service.listConnections(migratedOwnerId);
     expect(summaries.map((summary) => [summary.service, summary.authType, summary.default])).toEqual([
       ["database", "marketplace", true],
       ["hackernews", "no_auth", true],
@@ -214,7 +219,7 @@ describe("ConnectionService", () => {
       ["uptimerobot", "api_key", true],
       ["uptimerobot", "marketplace", false],
     ]);
-    await expect(service.listConnectionsByService("uptimerobot")).resolves.toEqual(
+    await expect(service.listConnectionsByService(migratedOwnerId, "uptimerobot")).resolves.toEqual(
       summaries.filter((summary) => summary.service === "uptimerobot"),
     );
   });
@@ -241,12 +246,16 @@ describe("ConnectionService", () => {
       store: new MemoryConnectionStore(),
     });
 
-    await expect(service.getConnectionSummary("uptimerobot", "marketplace_community")).resolves.toMatchObject({
+    await expect(
+      service.getConnectionSummary(migratedOwnerId, "uptimerobot", "marketplace_community"),
+    ).resolves.toMatchObject({
       id: "marketplace:community:uptimerobot",
       connectionName: "marketplace_community",
       authType: "marketplace",
     });
-    await expect(service.getConnectionSummary("uptimerobot", "marketplace_oomol")).rejects.toMatchObject({
+    await expect(
+      service.getConnectionSummary(migratedOwnerId, "uptimerobot", "marketplace_oomol"),
+    ).rejects.toMatchObject({
       code: "connection_not_found",
     });
   });
@@ -255,13 +264,14 @@ describe("ConnectionService", () => {
     const service = createService([apiKeyProvider]);
 
     await service.connectWithApiKey("uptimerobot", {
+      owner: migratedOwnerId,
       values: {
         apiKey: " test-key ",
         accountId: " account-1 ",
       },
     });
 
-    await expect(service.getCredential("uptimerobot")).resolves.toMatchObject({
+    await expect(service.getCredential(migratedOwnerId, "uptimerobot")).resolves.toMatchObject({
       authType: "api_key",
       apiKey: "test-key",
       values: {
@@ -276,6 +286,7 @@ describe("ConnectionService", () => {
 
     await expect(
       service.connectWithApiKey("uptimerobot", {
+        owner: migratedOwnerId,
         values: {
           apiKey: "test-key",
         },
@@ -291,6 +302,7 @@ describe("ConnectionService", () => {
 
     await expect(
       service.connectWithApiKey("uptimerobot", {
+        owner: migratedOwnerId,
         values: {
           apiKey: "test-key",
           accountId: "account-1",
@@ -308,6 +320,7 @@ describe("ConnectionService", () => {
 
     await expect(
       service.connectWithCustomCredential("database", {
+        owner: migratedOwnerId,
         values: {
           host: "localhost",
         },
@@ -322,13 +335,14 @@ describe("ConnectionService", () => {
     const service = createService([customCredentialProvider]);
 
     await service.connectWithCustomCredential("database", {
+      owner: migratedOwnerId,
       values: {
         host: " localhost ",
         password: " secret ",
       },
     });
 
-    await expect(service.getCredential("database")).resolves.toMatchObject({
+    await expect(service.getCredential(migratedOwnerId, "database")).resolves.toMatchObject({
       authType: "custom_credential",
       values: {
         host: "localhost",
@@ -359,6 +373,7 @@ describe("ConnectionService", () => {
 
     await expect(
       service.connectWithApiKey("uptimerobot", {
+        owner: migratedOwnerId,
         values: {
           apiKey: "bad-key",
           accountId: "account-1",
@@ -368,15 +383,16 @@ describe("ConnectionService", () => {
       code: "credential_verification_failed",
       message: "invalid key",
     });
-    await expect(service.getCredential("uptimerobot")).resolves.toBeUndefined();
+    await expect(service.getCredential(migratedOwnerId, "uptimerobot")).resolves.toBeUndefined();
 
     await service.connectWithApiKey("uptimerobot", {
+      owner: migratedOwnerId,
       values: {
         apiKey: "valid-key",
         accountId: "account-1",
       },
     });
-    await expect(service.getCredential("uptimerobot")).resolves.toMatchObject({
+    await expect(service.getCredential(migratedOwnerId, "uptimerobot")).resolves.toMatchObject({
       authType: "api_key",
       apiKey: "valid-key",
       profile: {
@@ -401,6 +417,7 @@ describe("ConnectionService", () => {
     });
 
     await service.connectWithApiKey("uptimerobot", {
+      owner: migratedOwnerId,
       values: {
         apiKey: "valid-key",
         accountId: "account-1",
@@ -433,6 +450,7 @@ describe("ConnectionService", () => {
 
     await expect(
       service.connectWithApiKey("uptimerobot", {
+        owner: migratedOwnerId,
         values: {
           apiKey: "valid-key",
           accountId: "account-1",
@@ -466,6 +484,7 @@ describe("ConnectionService", () => {
     });
 
     const connectPromise = service.connectWithApiKey("uptimerobot", {
+      owner: migratedOwnerId,
       values: {
         apiKey: "valid-key",
         accountId: "account-1",
@@ -481,7 +500,7 @@ describe("ConnectionService", () => {
     });
     expect(receivedSignal).toBe(controller.signal);
     expect(receivedSignal?.aborted).toBe(true);
-    await expect(service.getCredential("uptimerobot")).resolves.toBeUndefined();
+    await expect(service.getCredential(migratedOwnerId, "uptimerobot")).resolves.toBeUndefined();
   });
 
   it("does not load credential validators for an already cancelled connection request", async () => {
@@ -497,6 +516,7 @@ describe("ConnectionService", () => {
 
     await expect(
       service.connectWithApiKey("uptimerobot", {
+        owner: migratedOwnerId,
         values: {
           apiKey: "valid-key",
           accountId: "account-1",
@@ -507,7 +527,7 @@ describe("ConnectionService", () => {
       code: "connection_cancelled",
     });
     expect(loadValidators).not.toHaveBeenCalled();
-    await expect(service.getCredential("uptimerobot")).resolves.toBeUndefined();
+    await expect(service.getCredential(migratedOwnerId, "uptimerobot")).resolves.toBeUndefined();
   });
 
   it("does not create a cancellation signal for callers that omit one", async () => {
@@ -521,6 +541,7 @@ describe("ConnectionService", () => {
 
     await expect(
       service.connectWithApiKey("uptimerobot", {
+        owner: migratedOwnerId,
         values: {
           apiKey: "valid-key",
           accountId: "account-1",
@@ -546,6 +567,7 @@ describe("ConnectionService", () => {
 
     await expect(
       service.connectWithApiKey("uptimerobot", {
+        owner: migratedOwnerId,
         values: {
           apiKey: "valid-key",
           accountId: "account-1",
@@ -559,7 +581,7 @@ describe("ConnectionService", () => {
         grantedScopes: ["read", "write"],
       },
     });
-    await expect(service.listConnections()).resolves.toMatchObject([
+    await expect(service.listConnections(migratedOwnerId)).resolves.toMatchObject([
       {
         service: "uptimerobot",
         profile: {
@@ -581,7 +603,7 @@ describe("ConnectionService", () => {
     });
 
     await expect(
-      service.setOAuthCredential("example", {
+      service.setOAuthCredential(migratedOwnerId, "example", {
         authType: "oauth2",
         accessToken: "access-token",
         tokenType: "Bearer",
@@ -592,8 +614,8 @@ describe("ConnectionService", () => {
       code: "credential_verification_failed",
       message: "gmail request failed with 403",
     });
-    await expect(service.getCredential("example")).resolves.toBeUndefined();
-    await expect(service.listConnections()).resolves.toEqual([]);
+    await expect(service.getCredential(migratedOwnerId, "example")).resolves.toBeUndefined();
+    await expect(service.listConnections(migratedOwnerId)).resolves.toEqual([]);
   });
 
   // Credential metadata also holds client secrets and provider-private data.
@@ -603,6 +625,7 @@ describe("ConnectionService", () => {
   it("exposes only the OAuth provenance out of internal credential metadata", async () => {
     const service = createService([oauthProvider]);
     const summary = await service.setOAuthCredential(
+      migratedOwnerId,
       "example",
       {
         authType: "oauth2",
@@ -635,10 +658,10 @@ describe("ConnectionService", () => {
     // Every way a caller can reach a summary, because they are separate code
     // paths and a field added to one is not added to the others.
     expect(JSON.parse(JSON.stringify(summary))).toEqual(expected);
-    expect(await service.getConnectionSummary("example", "work")).toEqual(expected);
-    expect(await service.listConnections()).toEqual([expected]);
-    expect(await service.listConnectionsByService("example")).toEqual([expected]);
-    expect((await service.resolveConnection("example", "work")).summary).toEqual(expected);
+    expect(await service.getConnectionSummary(migratedOwnerId, "example", "work")).toEqual(expected);
+    expect(await service.listConnections(migratedOwnerId)).toEqual([expected]);
+    expect(await service.listConnectionsByService(migratedOwnerId, "example")).toEqual([expected]);
+    expect((await service.resolveConnection(migratedOwnerId, "example", "work")).summary).toEqual(expected);
   });
 
   // Absent, not null or empty: a connection made before this existed has no
@@ -655,7 +678,7 @@ describe("ConnectionService", () => {
           },
         }),
       });
-      const summary = await service.setOAuthCredential("example", {
+      const summary = await service.setOAuthCredential(migratedOwnerId, "example", {
         authType: "oauth2",
         accessToken: "access-token",
         tokenType: "Bearer",
@@ -664,7 +687,7 @@ describe("ConnectionService", () => {
       });
 
       expect(summary).not.toHaveProperty("oauthAuthorizationId");
-      expect(await service.getConnectionSummary("example")).not.toHaveProperty("oauthAuthorizationId");
+      expect(await service.getConnectionSummary(migratedOwnerId, "example")).not.toHaveProperty("oauthAuthorizationId");
     },
   );
 
@@ -680,17 +703,22 @@ describe("ConnectionService", () => {
       profile: testProfile,
       metadata: {},
     };
-    const original = await service.setOAuthCredential("example", credential, "work");
+    const original = await service.setOAuthCredential(migratedOwnerId, "example", credential, "work");
     validate.mockRejectedValue(new Error("profile unavailable"));
 
     await expect(
-      service.setOAuthCredential("example", { ...credential, accessToken: "replacement-token" }, "work"),
+      service.setOAuthCredential(
+        migratedOwnerId,
+        "example",
+        { ...credential, accessToken: "replacement-token" },
+        "work",
+      ),
     ).rejects.toMatchObject({ code: "credential_verification_failed" });
-    await expect(service.getCredential("example", "work")).resolves.toEqual({
+    await expect(service.getCredential(migratedOwnerId, "example", "work")).resolves.toEqual({
       ...credential,
       metadata: { providerAccountVerified: true, oauthAuthorizationId: undefined },
     });
-    await expect(service.listConnections()).resolves.toEqual([original]);
+    await expect(service.listConnections(migratedOwnerId)).resolves.toEqual([original]);
   });
 
   it("does not store OAuth credentials when validation is cancelled", async () => {
@@ -711,6 +739,7 @@ describe("ConnectionService", () => {
     });
 
     const connectPromise = service.setOAuthCredential(
+      migratedOwnerId,
       "example",
       {
         authType: "oauth2",
@@ -728,7 +757,7 @@ describe("ConnectionService", () => {
     await expect(connectPromise).rejects.toMatchObject({
       code: "connection_cancelled",
     });
-    await expect(service.getCredential("example")).resolves.toBeUndefined();
+    await expect(service.getCredential(migratedOwnerId, "example")).resolves.toBeUndefined();
   });
 
   it("refreshes expired OAuth credentials before returning them", async () => {
@@ -743,7 +772,7 @@ describe("ConnectionService", () => {
       clientId: "client-id",
       clientSecret: "client-secret",
     });
-    await store.set("example", "default", {
+    await store.set(migratedOwnerId, "example", "default", {
       authType: "oauth2",
       accessToken: "expired-token",
       tokenType: "Bearer",
@@ -765,7 +794,7 @@ describe("ConnectionService", () => {
       ),
     );
 
-    await expect(service.getCredential("example")).resolves.toMatchObject({
+    await expect(service.getCredential(migratedOwnerId, "example")).resolves.toMatchObject({
       authType: "oauth2",
       accessToken: "fresh-token",
       refreshToken: "refresh-token",
@@ -774,7 +803,7 @@ describe("ConnectionService", () => {
         scope: "read",
       },
     });
-    await expect(store.get("example", "default")).resolves.toMatchObject({
+    await expect(store.get(migratedOwnerId, "example", "default")).resolves.toMatchObject({
       credential: {
         authType: "oauth2",
         accessToken: "fresh-token",
@@ -812,29 +841,37 @@ describe("ConnectionService", () => {
       profile: testProfile,
       metadata: {},
     };
-    const stored = await store.set("example", "default", credential);
+    const stored = await store.set(migratedOwnerId, "example", "default", credential);
     const fetcher = vi.fn(async () => {
       if (!status) throw new Error("connection reset");
       return Response.json({ error: errorCode }, { status });
     });
     vi.stubGlobal("fetch", fetcher);
-    await expect(service.getCredential("example")).rejects.toMatchObject({
+    await expect(service.getCredential(migratedOwnerId, "example")).rejects.toMatchObject({
       code: reauth ? "oauth_reauth_required" : "oauth_token_refresh_failed",
     });
-    await expect(service.listConnections()).resolves.toMatchObject([{ status: reauth ? "reauth_required" : "active" }]);
-    await expect(service.getManagedConnection(stored.id)).resolves.toMatchObject({
+    await expect(service.listConnections(migratedOwnerId)).resolves.toMatchObject([
+      { status: reauth ? "reauth_required" : "active" },
+    ]);
+    await expect(service.getManagedConnection(migratedOwnerId, stored.id)).resolves.toMatchObject({
       status: reauth ? "reauth_required" : "active",
     });
     if (reauth) {
-      await expect(service.getCredential("example")).rejects.toMatchObject({ code: "oauth_reauth_required" });
+      await expect(service.getCredential(migratedOwnerId, "example")).rejects.toMatchObject({
+        code: "oauth_reauth_required",
+      });
       expect(fetcher).toHaveBeenCalledOnce();
-      await service.setOAuthCredential("example", {
+      await service.setOAuthCredential(migratedOwnerId, "example", {
         ...credential,
         accessToken: "fresh-token",
         expiresAt: "2099-01-01T00:00:00.000Z",
       });
-      await expect(service.getManagedConnection(stored.id)).resolves.toMatchObject({ status: "active" });
-      await expect(service.getCredential("example")).resolves.toMatchObject({ accessToken: "fresh-token" });
+      await expect(service.getManagedConnection(migratedOwnerId, stored.id)).resolves.toMatchObject({
+        status: "active",
+      });
+      await expect(service.getCredential(migratedOwnerId, "example")).resolves.toMatchObject({
+        accessToken: "fresh-token",
+      });
     }
   });
 
@@ -849,19 +886,23 @@ describe("ConnectionService", () => {
       profile: testProfile,
       metadata: {},
     };
-    const original = await store.set("example", "default", credential);
+    const original = await store.set(migratedOwnerId, "example", "default", credential);
     const service = createService([oauthProvider], {
       store,
       oauthCredentials: {
         refresh: async () => {
-          await store.set("example", "default", { ...credential, accessToken: "replacement-token" });
+          await store.set(migratedOwnerId, "example", "default", { ...credential, accessToken: "replacement-token" });
           throw new ConnectionError("oauth_reauth_required", "Reconnect example.");
         },
       },
     });
-    await expect(service.getCredential("example")).rejects.toMatchObject({ code: "oauth_reauth_required" });
-    await expect(service.getManagedConnection(original.id)).resolves.toMatchObject({ status: "active" });
-    await expect(store.get("example", "default")).resolves.toMatchObject({
+    await expect(service.getCredential(migratedOwnerId, "example")).rejects.toMatchObject({
+      code: "oauth_reauth_required",
+    });
+    await expect(service.getManagedConnection(migratedOwnerId, original.id)).resolves.toMatchObject({
+      status: "active",
+    });
+    await expect(store.get(migratedOwnerId, "example", "default")).resolves.toMatchObject({
       credential: { accessToken: "replacement-token", metadata: {} },
     });
   });
@@ -878,7 +919,7 @@ describe("ConnectionService", () => {
       clientId: "client-id",
       clientSecret: "client-secret",
     });
-    await store.set("example", "default", {
+    await store.set(migratedOwnerId, "example", "default", {
       authType: "oauth2",
       accessToken: "expired-token",
       tokenType: "Bearer",
@@ -897,7 +938,10 @@ describe("ConnectionService", () => {
     );
     vi.stubGlobal("fetch", fetcher);
 
-    const credentials = await Promise.all([service.getCredential("example"), service.getCredential("example")]);
+    const credentials = await Promise.all([
+      service.getCredential(migratedOwnerId, "example"),
+      service.getCredential(migratedOwnerId, "example"),
+    ]);
 
     expect(credentials).toEqual([
       expect.objectContaining({ accessToken: "fresh-token" }),
@@ -925,7 +969,7 @@ describe("ConnectionService", () => {
       clientId: "client-id",
       clientSecret: "client-secret",
     });
-    const original = await store.set("example", "binding-fixture", {
+    const original = await store.set(migratedOwnerId, "example", "binding-fixture", {
       authType: "oauth2",
       accessToken: "expired-token",
       tokenType: "Bearer",
@@ -938,7 +982,7 @@ describe("ConnectionService", () => {
       "fetch",
       vi.fn(async () => Response.json({ access_token: "fresh-token", expires_in: 3600, token_type: "Bearer" })),
     );
-    const target = await service.resolveConnection("example", undefined, original.id);
+    const target = await service.resolveConnection(migratedOwnerId, "example", undefined, original.id);
     expect(attempts).toHaveLength(1);
     expect(attempts[0]?.context).toMatchObject({
       operation: "oauth",
@@ -972,18 +1016,21 @@ describe("ConnectionService", () => {
       metadata: {},
     };
     const refresh = vi.fn(async () => ({ ...expired, accessToken: "fresh-token" }));
-    await store.set("example", "default", expired);
+    await store.set(migratedOwnerId, "example", "default", expired);
     await expect(
-      createService([oauthProvider], { store, oauthCredentials: { refresh } }).getCredential("example"),
+      createService([oauthProvider], { store, oauthCredentials: { refresh } }).getCredential(
+        migratedOwnerId,
+        "example",
+      ),
     ).resolves.toMatchObject({ accessToken: "fresh-token" });
     expect(refresh).toHaveBeenCalledOnce();
-    await store.set("example", "default", expired);
+    await store.set(migratedOwnerId, "example", "default", expired);
     const guarded = createService([oauthProvider], {
       store,
       oauthCredentials: { refresh },
       providerHttpDispatch: { beforeAttempt: () => ({ allow: true }) },
     });
-    const target = await guarded.resolveConnection("example");
+    const target = await guarded.resolveConnection(migratedOwnerId, "example");
     if (target.source !== "local") throw new Error("Expected local connection");
     expect(target.credential).toMatchObject({ accessToken: "fresh-token" });
     expect(refresh).toHaveBeenCalledTimes(2);
@@ -1001,7 +1048,7 @@ describe("ConnectionService", () => {
       clientId: "client-id",
       clientSecret: "client-secret",
     });
-    const original = await store.set("example", "default", {
+    const original = await store.set(migratedOwnerId, "example", "default", {
       authType: "oauth2",
       accessToken: "expired-token",
       tokenType: "Bearer",
@@ -1026,10 +1073,10 @@ describe("ConnectionService", () => {
       }),
     );
 
-    const execution = service.resolveConnection("example");
+    const execution = service.resolveConnection(migratedOwnerId, "example");
     await refreshStarted;
-    await store.delete("example", "default");
-    const recreated = await store.set("example", "default", {
+    await store.delete(migratedOwnerId, "example", "default");
+    const recreated = await store.set(migratedOwnerId, "example", "default", {
       authType: "oauth2",
       accessToken: "replacement-token",
       tokenType: "Bearer",
@@ -1048,7 +1095,7 @@ describe("ConnectionService", () => {
 
     await expect(execution).rejects.toMatchObject({ code: "connection_not_found" });
     expect(recreated.id).not.toBe(original.id);
-    await expect(store.get("example", "default")).resolves.toMatchObject({
+    await expect(store.get(migratedOwnerId, "example", "default")).resolves.toMatchObject({
       id: recreated.id,
       credential: { accessToken: "replacement-token" },
     });
@@ -1066,7 +1113,7 @@ describe("ConnectionService", () => {
       clientId: "client-id",
       clientSecret: "client-secret",
     });
-    const original = await store.set("example", "default", {
+    const original = await store.set(migratedOwnerId, "example", "default", {
       authType: "oauth2",
       accessToken: "expired-token",
       tokenType: "Bearer",
@@ -1101,9 +1148,9 @@ describe("ConnectionService", () => {
       }),
     );
 
-    const originalExecution = service.resolveConnection("example");
+    const originalExecution = service.resolveConnection(migratedOwnerId, "example");
     await originalRefreshStarted;
-    const replaced = await store.set("example", "default", {
+    const replaced = await store.set(migratedOwnerId, "example", "default", {
       authType: "oauth2",
       accessToken: "replacement-token",
       tokenType: "Bearer",
@@ -1112,7 +1159,7 @@ describe("ConnectionService", () => {
       profile: testProfile,
       metadata: {},
     });
-    const replacementExecution = service.resolveConnection("example");
+    const replacementExecution = service.resolveConnection(migratedOwnerId, "example");
     await replacementRefreshStarted;
     expect(fetch).toHaveBeenCalledTimes(2);
     completeRefreshes[1]!(
@@ -1138,7 +1185,7 @@ describe("ConnectionService", () => {
     await expect(originalExecution).rejects.toMatchObject({ code: "connection_not_found" });
     expect(replaced.id).toBe(original.id);
     expect(replaced.revision).not.toBe(original.revision);
-    await expect(store.get("example", "default")).resolves.toMatchObject({
+    await expect(store.get(migratedOwnerId, "example", "default")).resolves.toMatchObject({
       id: replaced.id,
       credential: { accessToken: "replacement-refreshed-token" },
     });
@@ -1174,14 +1221,14 @@ describe("ConnectionService", () => {
         };
       });
       const service = createService([oauthProvider], { store, oauthCredentials: { refresh } });
-      const original = await store.set("example", "default", expired);
-      const first = service.getCredential("example").catch((error: unknown) => error);
+      const original = await store.set(migratedOwnerId, "example", "default", expired);
+      const first = service.getCredential(migratedOwnerId, "example").catch((error: unknown) => error);
       await started.promise;
-      const replacement = await store.set("example", "default", {
+      const replacement = await store.set(migratedOwnerId, "example", "default", {
         ...expired,
         metadata: { oauthAuthorizationId: "authorization-2" },
       });
-      const second = service.getCredential("example");
+      const second = service.getCredential(migratedOwnerId, "example");
 
       try {
         await expect.poll(() => refresh.mock.calls.length).toBe(2);
@@ -1200,7 +1247,7 @@ describe("ConnectionService", () => {
       expect(await first).toMatchObject({
         code: outcome === "refusal" ? "oauth_reauth_required" : "connection_not_found",
       });
-      const current = await store.get("example", "default");
+      const current = await store.get(migratedOwnerId, "example", "default");
       expect(current?.credential).toMatchObject({
         accessToken: "fresh-authorization-2",
         refreshToken: expired.refreshToken,
@@ -1262,7 +1309,7 @@ describe("ConnectionService", () => {
     }
 
     async function bumpRevision(store: IConnectionStore, metadata: Record<string, unknown>) {
-      const current = await store.get("example", "default");
+      const current = await store.get(migratedOwnerId, "example", "default");
       if (!current || current.source === "saas" || current.credential.authType !== "oauth2")
         throw new Error("Expected a local OAuth connection");
       expect(
@@ -1271,22 +1318,22 @@ describe("ConnectionService", () => {
           credential: { ...current.credential, metadata: { ...current.credential.metadata, ...metadata } },
         }),
       ).toBe(true);
-      return (await store.get("example", "default"))!;
+      return (await store.get(migratedOwnerId, "example", "default"))!;
     }
 
     it("persists the rotated refresh token when the revision changes mid-refresh", async () => {
       const store = new MemoryConnectionStore();
       const refresher = createRotatingRefresher();
       const service = createService([oauthProvider], { store, oauthCredentials: refresher });
-      await store.set("example", "default", expiredRotating);
+      await store.set(migratedOwnerId, "example", "default", expiredRotating);
 
-      const first = service.getCredential("example");
+      const first = service.getCredential(migratedOwnerId, "example");
       await refresher.started();
       const bumped = await bumpRevision(store, { connectionComment: "renamed while refreshing" });
       refresher.release();
 
       await expect(first).resolves.toMatchObject({ accessToken: "fresh-token-2", refreshToken: "refresh-token-2" });
-      const stored = await store.get("example", "default");
+      const stored = await store.get(migratedOwnerId, "example", "default");
       expect(stored?.revision).not.toBe(bumped.revision);
       expect(stored?.credential).toMatchObject({
         accessToken: "fresh-token-2",
@@ -1301,13 +1348,15 @@ describe("ConnectionService", () => {
 
       // The next expiry spends the rotated token, which the provider still accepts.
       await bumpRevision(store, {});
-      const current = (await store.get("example", "default"))!;
+      const current = (await store.get(migratedOwnerId, "example", "default"))!;
       if (current.source === "saas" || current.credential.authType !== "oauth2") throw new Error("Expected OAuth");
       await store.updateCredential({
         ...current,
         credential: { ...current.credential, expiresAt: expiredRotating.expiresAt },
       });
-      await expect(service.getCredential("example")).resolves.toMatchObject({ refreshToken: "refresh-token-3" });
+      await expect(service.getCredential(migratedOwnerId, "example")).resolves.toMatchObject({
+        refreshToken: "refresh-token-3",
+      });
       expect(refresher.refresh).toHaveBeenCalledTimes(2);
       expect(refresher.refresh.mock.calls[1]?.[1]).toMatchObject({ refreshToken: "refresh-token-2" });
     });
@@ -1316,12 +1365,12 @@ describe("ConnectionService", () => {
       const store = new MemoryConnectionStore();
       const refresher = createRotatingRefresher();
       const service = createService([oauthProvider], { store, oauthCredentials: refresher });
-      await store.set("example", "default", expiredRotating);
+      await store.set(migratedOwnerId, "example", "default", expiredRotating);
 
-      const first = service.getCredential("example");
+      const first = service.getCredential(migratedOwnerId, "example");
       await refresher.started();
       await bumpRevision(store, { connectionComment: "concurrent write" });
-      const second = service.getCredential("example");
+      const second = service.getCredential(migratedOwnerId, "example");
       refresher.release();
 
       await expect(Promise.all([first, second])).resolves.toEqual([
@@ -1329,7 +1378,7 @@ describe("ConnectionService", () => {
         expect.objectContaining({ refreshToken: "refresh-token-2" }),
       ]);
       expect(refresher.refresh).toHaveBeenCalledOnce();
-      await expect(store.get("example", "default")).resolves.toMatchObject({
+      await expect(store.get(migratedOwnerId, "example", "default")).resolves.toMatchObject({
         credential: { refreshToken: "refresh-token-2", metadata: { connectionComment: "concurrent write" } },
       });
     });
@@ -1338,15 +1387,15 @@ describe("ConnectionService", () => {
       const store = new MemoryConnectionStore();
       const refresher = createRotatingRefresher();
       const service = createService([oauthProvider], { store, oauthCredentials: refresher });
-      await store.set("example", "default", expiredRotating);
+      await store.set(migratedOwnerId, "example", "default", expiredRotating);
 
-      const first = service.getCredential("example");
+      const first = service.getCredential(migratedOwnerId, "example");
       await refresher.started();
       await bumpRevision(store, { oauthReauthRequired: true });
       refresher.release();
 
       await expect(first).resolves.toMatchObject({ refreshToken: "refresh-token-2" });
-      const stored = await store.get("example", "default");
+      const stored = await store.get(migratedOwnerId, "example", "default");
       expect(stored?.credential).toMatchObject({ refreshToken: "refresh-token-2" });
       expect(stored?.credential?.authType === "oauth2" && stored.credential.metadata).not.toHaveProperty(
         "oauthReauthRequired",
@@ -1357,9 +1406,9 @@ describe("ConnectionService", () => {
       const store = new MemoryConnectionStore();
       const refresher = createRotatingRefresher();
       const service = createService([oauthProvider], { store, oauthCredentials: refresher });
-      const original = await store.set("example", "default", expiredRotating);
+      const original = await store.set(migratedOwnerId, "example", "default", expiredRotating);
 
-      const first = service.getCredential("example");
+      const first = service.getCredential(migratedOwnerId, "example");
       await refresher.started();
       expect(
         await store.updateCredential({
@@ -1376,7 +1425,7 @@ describe("ConnectionService", () => {
       refresher.release();
 
       await expect(first).rejects.toMatchObject({ code: "connection_not_found" });
-      await expect(store.get("example", "default")).resolves.toMatchObject({
+      await expect(store.get(migratedOwnerId, "example", "default")).resolves.toMatchObject({
         id: original.id,
         credential: {
           accessToken: "reconnected-token",
@@ -1405,10 +1454,12 @@ describe("ConnectionService", () => {
       };
       const refresher = createRotatingRefresher();
       refresher.release();
-      await memory.set("example", "default", expiredRotating);
+      await memory.set(migratedOwnerId, "example", "default", expiredRotating);
       const service = createService([oauthProvider], { store, oauthCredentials: refresher });
 
-      await expect(service.getCredential("example")).rejects.toMatchObject({ code: "connection_not_found" });
+      await expect(service.getCredential(migratedOwnerId, "example")).rejects.toMatchObject({
+        code: "connection_not_found",
+      });
       expect(refresher.refresh).toHaveBeenCalledOnce();
       expect(updates).toBe(3);
     });
@@ -1426,7 +1477,7 @@ describe("ConnectionService", () => {
       clientId: "client-id",
       clientSecret: "client-secret",
     });
-    await store.set("refresh_example", "default", {
+    await store.set(migratedOwnerId, "refresh_example", "default", {
       authType: "oauth2",
       accessToken: "expired-token",
       tokenType: "Bearer",
@@ -1447,7 +1498,7 @@ describe("ConnectionService", () => {
       ),
     );
 
-    await expect(service.getCredential("refresh_example")).resolves.toMatchObject({
+    await expect(service.getCredential(migratedOwnerId, "refresh_example")).resolves.toMatchObject({
       authType: "oauth2",
       accessToken: "fresh-token",
     });
@@ -1462,7 +1513,7 @@ describe("ConnectionService", () => {
   it("asks users to reconnect when an expired OAuth credential has no refresh token", async () => {
     const store = new MemoryConnectionStore();
     const service = createService([oauthProvider], { store });
-    await store.set("example", "default", {
+    await store.set(migratedOwnerId, "example", "default", {
       authType: "oauth2",
       accessToken: "expired-token",
       tokenType: "Bearer",
@@ -1471,7 +1522,7 @@ describe("ConnectionService", () => {
       metadata: {},
     });
 
-    await expect(service.getCredential("example")).rejects.toMatchObject({
+    await expect(service.getCredential(migratedOwnerId, "example")).rejects.toMatchObject({
       code: "oauth_token_expired",
     });
   });
@@ -1479,7 +1530,7 @@ describe("ConnectionService", () => {
   it("resolves the execution credential and summary from one connection snapshot", async () => {
     const store = new MemoryConnectionStore();
     const service = createService([apiKeyProvider], { store });
-    const original = await store.set("uptimerobot", "default", {
+    const original = await store.set(migratedOwnerId, "uptimerobot", "default", {
       authType: "api_key",
       apiKey: "original-key",
       values: { apiKey: "original-key", accountId: "account-1" },
@@ -1487,8 +1538,8 @@ describe("ConnectionService", () => {
       metadata: {},
     });
 
-    const resolved = await service.resolveConnection("uptimerobot");
-    const updated = await store.set("uptimerobot", "default", {
+    const resolved = await service.resolveConnection(migratedOwnerId, "uptimerobot");
+    const updated = await store.set(migratedOwnerId, "uptimerobot", "default", {
       authType: "api_key",
       apiKey: "replacement-key",
       values: { apiKey: "replacement-key", accountId: "account-2" },
@@ -1514,11 +1565,11 @@ describe("ConnectionService", () => {
       profile: testProfile,
       metadata: {},
     };
-    await store.set("uptimerobot", "default", credential);
+    await store.set(migratedOwnerId, "uptimerobot", "default", credential);
     const target = await createService([apiKeyProvider], {
       store,
       providerHttpDispatch: { beforeAttempt: () => ({ allow: true }) },
-    }).resolveConnection("uptimerobot");
+    }).resolveConnection(migratedOwnerId, "uptimerobot");
     if (target.source !== "local") throw new Error("Expected local connection");
     expect(target.credential).toBe(credential);
     credential.apiKey = "updated-key";
@@ -1528,14 +1579,14 @@ describe("ConnectionService", () => {
   it("resolves each service credential once per forConnection scope", async () => {
     const store = new MemoryConnectionStore();
     const service = createService([apiKeyProvider, customCredentialProvider], { store });
-    await store.set("uptimerobot", "default", {
+    await store.set(migratedOwnerId, "uptimerobot", "default", {
       authType: "api_key",
       apiKey: "monitor-key",
       values: { apiKey: "monitor-key", accountId: "account-1" },
       profile: testProfile,
       metadata: {},
     });
-    await store.set("database", "default", {
+    await store.set(migratedOwnerId, "database", "default", {
       authType: "custom_credential",
       values: { host: "db.example.com", password: "secret" },
       profile: testProfile,
@@ -1543,7 +1594,7 @@ describe("ConnectionService", () => {
     });
     const get = vi.spyOn(store, "get");
 
-    const connection = service.forConnection();
+    const connection = service.forConnection(migratedOwnerId);
     await expect(connection.getCredential("uptimerobot")).resolves.toMatchObject({ apiKey: "monitor-key" });
     await expect(connection.getCredential("uptimerobot")).resolves.toMatchObject({ apiKey: "monitor-key" });
     expect(get).toHaveBeenCalledTimes(1);
@@ -1554,7 +1605,7 @@ describe("ConnectionService", () => {
     expect(get).toHaveBeenCalledTimes(2);
 
     // A fresh scope is a fresh request: it must read the store again rather than serve a stale credential.
-    await expect(service.forConnection().getCredential("uptimerobot")).resolves.toMatchObject({
+    await expect(service.forConnection(migratedOwnerId).getCredential("uptimerobot")).resolves.toMatchObject({
       apiKey: "monitor-key",
     });
     expect(get).toHaveBeenCalledTimes(3);
@@ -1565,7 +1616,7 @@ describe("ConnectionService", () => {
     const service = createService([apiKeyProvider], { store });
     const get = vi.spyOn(store, "get");
 
-    const connection = service.forConnection("missing");
+    const connection = service.forConnection(migratedOwnerId, "missing");
     const first = await connection.getCredential("uptimerobot").catch((error: unknown) => error);
     const second = await connection.getCredential("uptimerobot").catch((error: unknown) => error);
 
@@ -1613,7 +1664,7 @@ describe("ConnectionService disconnect revocation", () => {
       oauthCredentials: new OAuthCredentialRefreshService(oauthClientConfigs),
       store,
     });
-    await store.set(provider.service, "default", {
+    await store.set(migratedOwnerId, provider.service, "default", {
       authType: "oauth2",
       accessToken: "access-token",
       tokenType: "Bearer",
@@ -1651,11 +1702,11 @@ describe("ConnectionService disconnect revocation", () => {
   it("deletes the connection before posting the refresh token once", async () => {
     const { service, store, logger } = await connectRevocable(revocableProvider);
     const fetcher = stubRevocationResponse(async () => {
-      await expect(store.get("revocable", "default")).resolves.toBeUndefined();
+      await expect(store.get(migratedOwnerId, "revocable", "default")).resolves.toBeUndefined();
       return new Response(null, { status: 200 });
     });
 
-    await expect(service.disconnect("revocable", undefined, { revoke: true })).resolves.toEqual({
+    await expect(service.disconnect(migratedOwnerId, "revocable", undefined, { revoke: true })).resolves.toEqual({
       service: "revocable",
       connectionName: "default",
       configured: false,
@@ -1675,7 +1726,7 @@ describe("ConnectionService disconnect revocation", () => {
     // The token endpoint's client authentication (client_secret_post) applies.
     expect(body.get("client_id")).toBe("client-id");
     expect(body.get("client_secret")).toBe("client-secret");
-    await expect(store.get("revocable", "default")).resolves.toBeUndefined();
+    await expect(store.get(migratedOwnerId, "revocable", "default")).resolves.toBeUndefined();
     expect(logger.info).toHaveBeenCalledWith(
       { service: "revocable", connectionName: "default", revoked: "done" },
       "oauth token revocation completed",
@@ -1686,13 +1737,13 @@ describe("ConnectionService disconnect revocation", () => {
     const { service, store, logger } = await connectRevocable(revocableProvider);
     const fetcher = stubRevocationResponse(() => Response.json({ error: "invalid_token" }, { status: 400 }));
 
-    await expect(service.disconnect("revocable", undefined, { revoke: true })).resolves.toMatchObject({
+    await expect(service.disconnect(migratedOwnerId, "revocable", undefined, { revoke: true })).resolves.toMatchObject({
       configured: false,
       revoked: "failed",
     });
 
     expect(fetcher).toHaveBeenCalledOnce();
-    await expect(store.get("revocable", "default")).resolves.toBeUndefined();
+    await expect(store.get(migratedOwnerId, "revocable", "default")).resolves.toBeUndefined();
     expect(logger.warn).toHaveBeenCalledWith(
       {
         service: "revocable",
@@ -1713,18 +1764,18 @@ describe("ConnectionService disconnect revocation", () => {
       }),
     );
 
-    await expect(service.disconnect("revocable", undefined, { revoke: true })).resolves.toMatchObject({
+    await expect(service.disconnect(migratedOwnerId, "revocable", undefined, { revoke: true })).resolves.toMatchObject({
       configured: false,
       revoked: "failed",
     });
-    await expect(store.get("revocable", "default")).resolves.toBeUndefined();
+    await expect(store.get(migratedOwnerId, "revocable", "default")).resolves.toBeUndefined();
   });
 
   it("posts the access token when the connection holds no refresh token", async () => {
     const { service } = await connectRevocable(revocableProvider, createTestLogger(), { refreshToken: undefined });
     const fetcher = stubRevocationResponse(() => new Response(null, { status: 200 }));
 
-    await expect(service.disconnect("revocable", undefined, { revoke: true })).resolves.toMatchObject({
+    await expect(service.disconnect(migratedOwnerId, "revocable", undefined, { revoke: true })).resolves.toMatchObject({
       revoked: "done",
     });
 
@@ -1737,7 +1788,9 @@ describe("ConnectionService disconnect revocation", () => {
     const { service } = await connectRevocable(publicRevocableProvider);
     const fetcher = stubRevocationResponse(() => new Response(null, { status: 200 }));
 
-    await expect(service.disconnect("public_revocable", undefined, { revoke: true })).resolves.toMatchObject({
+    await expect(
+      service.disconnect(migratedOwnerId, "public_revocable", undefined, { revoke: true }),
+    ).resolves.toMatchObject({
       revoked: "done",
     });
 
@@ -1752,7 +1805,7 @@ describe("ConnectionService disconnect revocation", () => {
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);
 
-    await expect(service.disconnect("revocable")).resolves.toEqual({
+    await expect(service.disconnect(migratedOwnerId, "revocable")).resolves.toEqual({
       service: "revocable",
       connectionName: "default",
       configured: false,
@@ -1760,7 +1813,7 @@ describe("ConnectionService disconnect revocation", () => {
     });
 
     expect(fetcher).not.toHaveBeenCalled();
-    await expect(store.get("revocable", "default")).resolves.toBeUndefined();
+    await expect(store.get(migratedOwnerId, "revocable", "default")).resolves.toBeUndefined();
   });
 
   it("reports unsupported, without any request, for a provider that declares no revocation endpoint", async () => {
@@ -1768,7 +1821,7 @@ describe("ConnectionService disconnect revocation", () => {
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);
 
-    await expect(service.disconnect("example", undefined, { revoke: true })).resolves.toEqual({
+    await expect(service.disconnect(migratedOwnerId, "example", undefined, { revoke: true })).resolves.toEqual({
       service: "example",
       connectionName: "default",
       configured: false,
@@ -1776,20 +1829,25 @@ describe("ConnectionService disconnect revocation", () => {
     });
 
     expect(fetcher).not.toHaveBeenCalled();
-    await expect(store.get("example", "default")).resolves.toBeUndefined();
+    await expect(store.get(migratedOwnerId, "example", "default")).resolves.toBeUndefined();
   });
 
   it("reports unsupported for a connection that is not OAuth, and for one that is not held", async () => {
     const service = createService([apiKeyProvider, revocableProvider]);
-    await service.connectWithApiKey("uptimerobot", { values: { apiKey: "key", accountId: "acct" } });
+    await service.connectWithApiKey("uptimerobot", {
+      owner: migratedOwnerId,
+      values: { apiKey: "key", accountId: "acct" },
+    });
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);
 
-    await expect(service.disconnect("uptimerobot", undefined, { revoke: true })).resolves.toMatchObject({
+    await expect(
+      service.disconnect(migratedOwnerId, "uptimerobot", undefined, { revoke: true }),
+    ).resolves.toMatchObject({
       configured: false,
       revoked: "unsupported",
     });
-    await expect(service.disconnect("revocable", undefined, { revoke: true })).resolves.toMatchObject({
+    await expect(service.disconnect(migratedOwnerId, "revocable", undefined, { revoke: true })).resolves.toMatchObject({
       configured: false,
       revoked: "unsupported",
     });
@@ -1802,10 +1860,12 @@ describe("ConnectionService disconnect revocation", () => {
     const refused = new Error("Cancel or abandon remote Trigger subscriptions before disconnecting this connection.");
     vi.spyOn(store, "delete").mockRejectedValueOnce(refused);
 
-    await expect(service.disconnect("revocable", undefined, { revoke: true })).rejects.toBe(refused);
+    await expect(service.disconnect(migratedOwnerId, "revocable", undefined, { revoke: true })).rejects.toBe(refused);
 
     expect(fetcher).not.toHaveBeenCalled();
-    await expect(store.get("revocable", "default")).resolves.toMatchObject({ credential: { authType: "oauth2" } });
+    await expect(store.get(migratedOwnerId, "revocable", "default")).resolves.toMatchObject({
+      credential: { authType: "oauth2" },
+    });
   });
 });
 
@@ -1869,14 +1929,14 @@ class FakeProviderLoader implements IProviderLoader {
 class MemoryConnectionStore implements IConnectionStore {
   private readonly store = new Map<string, StoredConnection>();
 
-  async get(service: string, connectionName: string): Promise<StoredConnection | undefined> {
-    return this.store.get(createConnectionKey(service, connectionName));
+  async get(owner: OwnerId, service: string, connectionName: string): Promise<StoredConnection | undefined> {
+    return this.store.get(createConnectionKey(owner, service, connectionName));
   }
 
   private readonly retirementGenerations = new Map<string, string>();
 
-  async getRetirementGeneration(service: string, connectionName: string): Promise<string> {
-    const key = JSON.stringify([service, connectionName]);
+  async getRetirementGeneration(owner: OwnerId, service: string, connectionName: string): Promise<string> {
+    const key = JSON.stringify([owner, service, connectionName]);
     let generation = this.retirementGenerations.get(key);
     if (!generation) {
       generation = crypto.randomUUID();
@@ -1886,20 +1946,22 @@ class MemoryConnectionStore implements IConnectionStore {
   }
 
   async setIfCurrentGeneration(
+    owner: OwnerId,
     service: string,
     connectionName: string,
     credential: ResolvedCredential,
     retirementGeneration: string,
   ) {
-    if ((await this.getRetirementGeneration(service, connectionName)) !== retirementGeneration) return undefined;
-    return this.set(service, connectionName, credential);
+    if ((await this.getRetirementGeneration(owner, service, connectionName)) !== retirementGeneration) return undefined;
+    return this.set(owner, service, connectionName, credential);
   }
 
-  async set(service: string, connectionName: string, credential: ResolvedCredential) {
-    const key = createConnectionKey(service, connectionName);
+  async set(owner: OwnerId, service: string, connectionName: string, credential: ResolvedCredential) {
+    const key = createConnectionKey(owner, service, connectionName);
     const connection = {
       id: this.store.get(key)?.id ?? crypto.randomUUID(),
       revision: crypto.randomUUID(),
+      owner,
       service,
       connectionName,
       credential,
@@ -1909,25 +1971,25 @@ class MemoryConnectionStore implements IConnectionStore {
   }
 
   async updateCredential(input: StoredConnection): Promise<boolean> {
-    const key = createConnectionKey(input.service, input.connectionName);
+    const key = createConnectionKey(input.owner, input.service, input.connectionName);
     const current = this.store.get(key);
     if (current?.id !== input.id || current.revision !== input.revision) return false;
     this.store.set(key, { ...input, revision: crypto.randomUUID() });
     return true;
   }
 
-  async delete(service: string, connectionName: string): Promise<void> {
-    this.retirementGenerations.set(JSON.stringify([service, connectionName]), crypto.randomUUID());
-    this.store.delete(createConnectionKey(service, connectionName));
+  async delete(owner: OwnerId, service: string, connectionName: string): Promise<void> {
+    this.retirementGenerations.set(JSON.stringify([owner, service, connectionName]), crypto.randomUUID());
+    this.store.delete(createConnectionKey(owner, service, connectionName));
   }
 
-  async list(): Promise<StoredConnection[]> {
-    return [...this.store.values()];
+  async list(owner: OwnerId): Promise<StoredConnection[]> {
+    return [...this.store.values()].filter((connection) => connection.owner === owner);
   }
 }
 
-function createConnectionKey(service: string, connectionName: string): string {
-  return `${service}:${connectionName}`;
+function createConnectionKey(owner: OwnerId, service: string, connectionName: string): string {
+  return `${owner}:${service}:${connectionName}`;
 }
 
 class MemoryOAuthClientConfigStore {
@@ -1952,8 +2014,9 @@ class MemoryOAuthClientConfigStore {
 
 it("keeps SaaS references out of the local credential and refresh paths", async () => {
   const store = new MemoryConnectionStore();
-  const remote: StoredConnection = {
+  const remote: StoredSaasConnection = {
     source: "saas",
+    owner: migratedOwnerId,
     id: "remote",
     revision: "revision",
     service: "example",
@@ -1972,8 +2035,16 @@ it("keeps SaaS references out of the local credential and refresh paths", async 
   vi.spyOn(store, "get").mockResolvedValue(remote);
   vi.spyOn(store, "list").mockResolvedValue([remote]);
   const service = createService([oauthProvider], { store });
-  expect(await service.resolveConnection("example")).toMatchObject({ source: "saas", reference: remote.reference });
-  expect(await service.getConnectionSummary("example")).toMatchObject({ profile: testProfile, configured: true });
-  expect(await service.listAuthenticatedServices(["example"])).toContain("example");
-  await expect(service.getCredential("example")).rejects.toMatchObject({ code: "unsupported_auth_type" });
+  expect(await service.resolveConnection(migratedOwnerId, "example")).toMatchObject({
+    source: "saas",
+    reference: remote.reference,
+  });
+  expect(await service.getConnectionSummary(migratedOwnerId, "example")).toMatchObject({
+    profile: testProfile,
+    configured: true,
+  });
+  expect(await service.listAuthenticatedServices(migratedOwnerId, ["example"])).toContain("example");
+  await expect(service.getCredential(migratedOwnerId, "example")).rejects.toMatchObject({
+    code: "unsupported_auth_type",
+  });
 });

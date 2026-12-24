@@ -1,6 +1,8 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CatalogStore } from "../../catalog-store.ts";
 import type { IConnectionStore, StoredConnection } from "../../connection-store.ts";
 import type { ActionDefinition, ActionExecutor, ProviderDefinition, ResolvedCredential } from "../../core/types.ts";
+import type { OwnerId } from "../../owner.ts";
 import type { IProviderLoader } from "../../providers/provider-loader.ts";
 import type { Logger } from "../logger.ts";
 import type { IRunLogStore, RunLog, RunLogListInput, RunLogPage } from "../storage/runtime-store.ts";
@@ -10,6 +12,7 @@ import { createCatalogStore } from "../../catalog-store.ts";
 import { ConnectionService } from "../../connection-service.ts";
 import { ActionPolicyService } from "../../core/action-policy.ts";
 import { ExecutionError } from "../../core/execution-error.ts";
+import { migratedOwnerId } from "../../owner.ts";
 import { serializeRuntimeActionResult } from "../api/runtime-api.ts";
 import { ActionRunner } from "./action-runner.ts";
 
@@ -64,7 +67,13 @@ describe("ActionRunner", () => {
         throw new ExecutionError("custom_failure", "Failed.", kind);
       }),
     });
-    const run = await runner.run({ actionId: echoAction.id, input: {}, caller: "http", policy: openPolicy });
+    const run = await runner.run({
+      owner: migratedOwnerId,
+      actionId: echoAction.id,
+      input: {},
+      caller: "http",
+      policy: openPolicy,
+    });
     if (!run) throw new Error("Expected a run");
     expect(run.failureKind).toBe(kind);
     expect(serializeRuntimeActionResult({ ...run, actionId: echoAction.id }).status).toBe(status);
@@ -84,7 +93,13 @@ describe("ActionRunner", () => {
       logger: createTestLogger().logger,
       providerLoader: new TestProviderLoader(execute),
     });
-    const run = await runner.run({ actionId: echoAction.id, input: {}, caller: "http", policy: openPolicy });
+    const run = await runner.run({
+      owner: migratedOwnerId,
+      actionId: echoAction.id,
+      input: {},
+      caller: "http",
+      policy: openPolicy,
+    });
     expect(run?.result.error?.code).toBe(state === "missing" ? "unknown_action" : "internal_error");
     expect(JSON.stringify(run)).not.toContain("private catalog file path");
     expect(execute).not.toHaveBeenCalled();
@@ -110,6 +125,7 @@ describe("ActionRunner", () => {
       connections: new ConnectionService({ catalog, providerLoader, store: new MemoryConnectionStore() }),
     });
     const result = await runner.run({
+      owner: migratedOwnerId,
       actionId: echoAction.id,
       input: {},
       caller: "http",
@@ -127,6 +143,7 @@ describe("ActionRunner", () => {
     const runner = createRunner({ runs, logger });
 
     const run = await runner.run({
+      owner: migratedOwnerId,
       actionId: "example.echo",
       input: { message: "hello", token: "secret" },
       caller: "http",
@@ -158,7 +175,13 @@ describe("ActionRunner", () => {
     const { entries, logger } = createTestLogger();
     const runner = createRunner({ runs, logger });
 
-    const run = await runner.run({ actionId: "example.echo", input: {}, caller: "mcp", policy: openPolicy });
+    const run = await runner.run({
+      owner: migratedOwnerId,
+      actionId: "example.echo",
+      input: {},
+      caller: "mcp",
+      policy: openPolicy,
+    });
 
     expect(run).toMatchObject({
       auditPersisted: false,
@@ -177,6 +200,7 @@ describe("ActionRunner", () => {
     const runner = createRunner({ runs, logger });
 
     const run = await runner.run({
+      owner: migratedOwnerId,
       actionId: "example.echo",
       input: unsummarizableInput,
       caller: "web",
@@ -199,7 +223,13 @@ describe("ActionRunner", () => {
       }),
     });
 
-    const run = await runner.run({ actionId: "example.echo", input: {}, caller: "http", policy: openPolicy });
+    const run = await runner.run({
+      owner: migratedOwnerId,
+      actionId: "example.echo",
+      input: {},
+      caller: "http",
+      policy: openPolicy,
+    });
 
     expect(run?.result).toEqual({
       ok: false,
@@ -234,6 +264,7 @@ describe("ActionRunner", () => {
     });
 
     const runPromise = runner.run({
+      owner: migratedOwnerId,
       actionId: "example.echo",
       input: {},
       caller: "http",
@@ -265,6 +296,7 @@ describe("ActionRunner", () => {
     const runner = createRunner({ runs, logger: createTestLogger().logger, providerLoader });
 
     const run = await runner.run({
+      owner: migratedOwnerId,
       actionId: "example.echo",
       input: {},
       caller: "http",
@@ -297,6 +329,7 @@ describe("ActionRunner", () => {
     const runner = createRunner({ runs, logger: createTestLogger().logger, providerLoader });
 
     const runPromise = runner.run({
+      owner: migratedOwnerId,
       actionId: "example.echo",
       input: {},
       caller: "http",
@@ -325,7 +358,13 @@ describe("ActionRunner", () => {
       }),
     });
 
-    const run = await runner.run({ actionId: "example.echo", input: {}, caller: "web", policy: openPolicy });
+    const run = await runner.run({
+      owner: migratedOwnerId,
+      actionId: "example.echo",
+      input: {},
+      caller: "web",
+      policy: openPolicy,
+    });
 
     expect(run?.result.ok).toBe(true);
   });
@@ -340,6 +379,7 @@ describe("ActionRunner", () => {
     const runner = createRunner({ runs, logger, providerLoader });
 
     const run = await runner.run({
+      owner: migratedOwnerId,
       actionId: "example.echo",
       input: {},
       caller: "http",
@@ -377,6 +417,7 @@ describe("ActionRunner", () => {
     const runner = createRunner({ runs, logger: createTestLogger().logger, providerLoader });
 
     const omitted = await runner.run({
+      owner: migratedOwnerId,
       actionId: "example.echo",
       input: {},
       caller: "http",
@@ -384,6 +425,7 @@ describe("ActionRunner", () => {
       runtimeTokenId: "token-1",
     });
     const hidden = await runner.run({
+      owner: migratedOwnerId,
       actionId: "example.echo",
       input: {},
       caller: "http",
@@ -407,7 +449,7 @@ describe("ActionRunner", () => {
     const resolveConnection = vi.spyOn(ConnectionService.prototype, "resolveConnection");
     const actionPolicy = new ActionPolicyService();
     const store = new MemoryConnectionStore();
-    const connection = await store.set("example", "work", credential);
+    const connection = await store.set(migratedOwnerId, "example", "work", credential);
     const runner = createRunner({
       runs,
       logger: createTestLogger().logger,
@@ -416,6 +458,7 @@ describe("ActionRunner", () => {
     });
 
     const allowed = await runner.run({
+      owner: migratedOwnerId,
       actionId: "example.echo",
       input: {},
       caller: "http",
@@ -428,6 +471,7 @@ describe("ActionRunner", () => {
       }),
     });
     const unrestricted = await runner.run({
+      owner: migratedOwnerId,
       actionId: "example.echo",
       input: {},
       caller: "mcp",
@@ -440,6 +484,7 @@ describe("ActionRunner", () => {
       }),
     });
     const denied = await runner.run({
+      owner: migratedOwnerId,
       actionId: "example.echo",
       input: {},
       caller: "http",
@@ -508,14 +553,14 @@ class TestProviderLoader implements IProviderLoader {
 class MemoryConnectionStore implements IConnectionStore {
   private readonly connections = new Map<string, StoredConnection>();
 
-  async get(service: string, connectionName: string): Promise<StoredConnection | undefined> {
-    return this.connections.get(`${service}:${connectionName}`);
+  async get(owner: OwnerId, service: string, connectionName: string): Promise<StoredConnection | undefined> {
+    return this.connections.get(`${owner}:${service}:${connectionName}`);
   }
 
   private readonly retirementGenerations = new Map<string, string>();
 
-  async getRetirementGeneration(service: string, connectionName: string): Promise<string> {
-    const key = JSON.stringify([service, connectionName]);
+  async getRetirementGeneration(owner: OwnerId, service: string, connectionName: string): Promise<string> {
+    const key = JSON.stringify([owner, service, connectionName]);
     let generation = this.retirementGenerations.get(key);
     if (!generation) {
       generation = crypto.randomUUID();
@@ -525,20 +570,22 @@ class MemoryConnectionStore implements IConnectionStore {
   }
 
   async setIfCurrentGeneration(
+    owner: OwnerId,
     service: string,
     connectionName: string,
     credential: ResolvedCredential,
     retirementGeneration: string,
   ) {
-    if ((await this.getRetirementGeneration(service, connectionName)) !== retirementGeneration) return undefined;
-    return this.set(service, connectionName, credential);
+    if ((await this.getRetirementGeneration(owner, service, connectionName)) !== retirementGeneration) return undefined;
+    return this.set(owner, service, connectionName, credential);
   }
 
-  async set(service: string, connectionName: string, credential: ResolvedCredential) {
-    const key = `${service}:${connectionName}`;
+  async set(owner: OwnerId, service: string, connectionName: string, credential: ResolvedCredential) {
+    const key = `${owner}:${service}:${connectionName}`;
     const connection = {
       id: this.connections.get(key)?.id ?? crypto.randomUUID(),
       revision: crypto.randomUUID(),
+      owner,
       service,
       connectionName,
       credential,
@@ -551,13 +598,13 @@ class MemoryConnectionStore implements IConnectionStore {
     return false;
   }
 
-  async delete(service: string, connectionName: string): Promise<void> {
-    this.retirementGenerations.set(JSON.stringify([service, connectionName]), crypto.randomUUID());
-    this.connections.delete(`${service}:${connectionName}`);
+  async delete(owner: OwnerId, service: string, connectionName: string): Promise<void> {
+    this.retirementGenerations.set(JSON.stringify([owner, service, connectionName]), crypto.randomUUID());
+    this.connections.delete(`${owner}:${service}:${connectionName}`);
   }
 
-  async list(): Promise<StoredConnection[]> {
-    return [...this.connections.values()];
+  async list(owner: OwnerId): Promise<StoredConnection[]> {
+    return [...this.connections.values()].filter((connection) => connection.owner === owner);
   }
 }
 
@@ -571,12 +618,12 @@ class MemoryRunLogStore implements IRunLogStore {
     return { retentionApplied: true };
   }
 
-  async get(id: string): Promise<RunLog | undefined> {
-    return this.items.find((run) => run.id === id);
+  async get(owner: OwnerId, id: string): Promise<RunLog | undefined> {
+    return this.items.find((run) => run.owner === owner && run.id === id);
   }
 
-  async list(_input?: RunLogListInput): Promise<RunLogPage> {
-    return { items: this.items };
+  async list(owner: OwnerId, _input?: RunLogListInput): Promise<RunLogPage> {
+    return { items: this.items.filter((run) => run.owner === owner) };
   }
 }
 

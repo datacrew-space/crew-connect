@@ -1,4 +1,6 @@
 import { oauthCompletionStrings, oauthCompletionStyles, oauthCompletionLocaleScript } from "./oauth-completion-page.ts";
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
+import { ownerHeader } from "./request-owner.ts";
 
 /** The initial GET contains no account data and performs no authorization synchronization. */
 export function renderSaasCompletionPage(): string {
@@ -34,7 +36,9 @@ const tryClose = () => { window.close(); note.textContent = t.manualClose; };
 close.addEventListener('click', tryClose);
 const button = document.getElementById('retry');
 button.textContent = t.retry;
-const request = new URL(location.href).searchParams.get('request');
+const query = new URL(location.href).searchParams;
+const request = query.get('request');
+const owner = query.get('owner');
 let timer;
 let busy = false;
 let terminal = false;
@@ -42,7 +46,7 @@ let failures = 0;
 async function sync() {
   if (busy || terminal) return;
   clearTimeout(timer);
-  if (!request) { status.textContent = t.missing; button.hidden = true; return; }
+  if (!request || !owner) { status.textContent = t.missing; button.hidden = true; return; }
   busy = true;
   button.disabled = true;
   try {
@@ -54,7 +58,7 @@ async function sync() {
     login.hidden = true;
     const response = await fetch('/api/oauth/connection-requests/' + encodeURIComponent(request) + '/sync', {
       method: 'POST', credentials: 'same-origin', cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', 'X-OpenConnector-Request': 'sync' }, body: '{}'
+      headers: { 'Content-Type': 'application/json', 'X-OpenConnector-Request': 'sync', '${ownerHeader}': owner }, body: '{}'
     });
     if (!response.ok) {
       if ([401, 403, 404].includes(response.status)) { status.textContent = response.status === 401 ? t.login : response.status === 403 ? t.forbidden : t.notFound; login.hidden = response.status !== 401; return; }

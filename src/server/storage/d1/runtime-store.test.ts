@@ -1,9 +1,12 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { RuntimeActionHttpResult } from "../../api/runtime-api.ts";
 import type { D1DatabaseBinding, D1PreparedStatementBinding } from "../../cloudflare/cloudflare-bindings.ts";
 
 import { beforeEach, describe, expect, it } from "vitest";
+import { migratedOwnerId } from "../../../owner.ts";
 import { AesGcmSecretCodec } from "../../secrets/secret-codec.ts";
 import { connectionRequestStoreTests } from "../connection-request-store.cases.ts";
+import { ownerSeparationTests } from "../owner-separation.cases.ts";
 import { RuntimeTokenService } from "../runtime-token-service.ts";
 import { saasProjectStoreTests } from "../saas-project-store.cases.ts";
 import { triggerStoreTests } from "../trigger-store.cases.ts";
@@ -23,7 +26,7 @@ describe("D1RuntimeDatabase", () => {
       secretCodec: new AesGcmSecretCodec("local-test-key"),
     });
 
-    await database.connectionStore.set("github", "default", {
+    await database.connectionStore.set(migratedOwnerId, "github", "default", {
       authType: "api_key",
       apiKey: "github-token",
       values: { apiKey: "github-token" },
@@ -41,7 +44,7 @@ describe("D1RuntimeDatabase", () => {
 
     expect(d1.value("connections", "service", "github")).not.toContain("github-token");
     expect(d1.value("oauth_client_configs", "service", "gmail")).not.toContain("client-secret");
-    await expect(database.connectionStore.get("github", "default")).resolves.toMatchObject({
+    await expect(database.connectionStore.get(migratedOwnerId, "github", "default")).resolves.toMatchObject({
       id: expect.any(String),
       credential: {
         authType: "api_key",
@@ -55,14 +58,14 @@ describe("D1RuntimeDatabase", () => {
       requestedScopes: ["gmail.readonly"],
       extra: { tenant: "default" },
     });
-    await expect(database.connectionStore.list()).resolves.toMatchObject([
+    await expect(database.connectionStore.list(migratedOwnerId)).resolves.toMatchObject([
       { service: "github", connectionName: "default" },
     ]);
     await expect(database.oauthClientConfigStore.list()).resolves.toMatchObject([{ service: "gmail" }]);
 
-    await database.connectionStore.delete("github", "default");
+    await database.connectionStore.delete(migratedOwnerId, "github", "default");
     await database.oauthClientConfigStore.delete("gmail");
-    await expect(database.connectionStore.get("github", "default")).resolves.toBeUndefined();
+    await expect(database.connectionStore.get(migratedOwnerId, "github", "default")).resolves.toBeUndefined();
     await expect(database.oauthClientConfigStore.get("gmail")).resolves.toBeUndefined();
   });
 
@@ -76,8 +79,8 @@ describe("D1RuntimeDatabase", () => {
       metadata: {},
     };
 
-    const created = await database.connectionStore.set("github", "default", credential);
-    const updated = await database.connectionStore.set("github", "default", {
+    const created = await database.connectionStore.set(migratedOwnerId, "github", "default", credential);
+    const updated = await database.connectionStore.set(migratedOwnerId, "github", "default", {
       ...credential,
       apiKey: "updated-token",
     });
@@ -101,13 +104,13 @@ describe("D1RuntimeDatabase", () => {
         credential: { ...credential, apiKey: "second-refreshed-token" },
       }),
     ).resolves.toBe(false);
-    await expect(database.connectionStore.get("github", "default")).resolves.toMatchObject({
+    await expect(database.connectionStore.get(migratedOwnerId, "github", "default")).resolves.toMatchObject({
       id: updated.id,
       credential: { apiKey: "refreshed-token" },
     });
 
-    await database.connectionStore.delete("github", "default");
-    const recreated = await database.connectionStore.set("github", "default", credential);
+    await database.connectionStore.delete(migratedOwnerId, "github", "default");
+    const recreated = await database.connectionStore.set(migratedOwnerId, "github", "default", credential);
     expect(recreated.id).not.toBe(updated.id);
     await expect(
       database.connectionStore.updateCredential({
@@ -115,7 +118,7 @@ describe("D1RuntimeDatabase", () => {
         credential: { ...credential, apiKey: "stale-refreshed-token" },
       }),
     ).resolves.toBe(false);
-    await expect(database.connectionStore.get("github", "default")).resolves.toMatchObject({
+    await expect(database.connectionStore.get(migratedOwnerId, "github", "default")).resolves.toMatchObject({
       id: recreated.id,
       credential: { apiKey: "github-token" },
     });
@@ -125,8 +128,9 @@ describe("D1RuntimeDatabase", () => {
     const database = new D1RuntimeDatabase(new SqliteD1Database(), { secretCodec: new AesGcmSecretCodec("saas-test") });
 
     await database.oauthStateStore.set({
+      owner: migratedOwnerId,
       service: "gmail",
-      retirementGeneration: await database.connectionStore.getRetirementGeneration("gmail", "default"),
+      retirementGeneration: await database.connectionStore.getRetirementGeneration(migratedOwnerId, "gmail", "default"),
       state: "state-1",
       createdAt: "2026-06-30T00:00:00.000Z",
     });
@@ -141,14 +145,16 @@ describe("D1RuntimeDatabase", () => {
   it("deletes OAuth states created before a cutoff", async () => {
     const database = new D1RuntimeDatabase(new SqliteD1Database(), { secretCodec: new AesGcmSecretCodec("saas-test") });
     await database.oauthStateStore.set({
+      owner: migratedOwnerId,
       service: "gmail",
-      retirementGeneration: await database.connectionStore.getRetirementGeneration("gmail", "default"),
+      retirementGeneration: await database.connectionStore.getRetirementGeneration(migratedOwnerId, "gmail", "default"),
       state: "expired",
       createdAt: "2026-06-30T00:00:00.000Z",
     });
     await database.oauthStateStore.set({
+      owner: migratedOwnerId,
       service: "gmail",
-      retirementGeneration: await database.connectionStore.getRetirementGeneration("gmail", "default"),
+      retirementGeneration: await database.connectionStore.getRetirementGeneration(migratedOwnerId, "gmail", "default"),
       state: "current",
       createdAt: "2026-06-30T00:00:01.000Z",
     });
@@ -165,8 +171,13 @@ describe("D1RuntimeDatabase", () => {
       secretCodec: new AesGcmSecretCodec("local-test-key"),
     });
     await database.oauthStateStore.set({
+      owner: migratedOwnerId,
       service: "github",
-      retirementGeneration: await database.connectionStore.getRetirementGeneration("github", "default"),
+      retirementGeneration: await database.connectionStore.getRetirementGeneration(
+        migratedOwnerId,
+        "github",
+        "default",
+      ),
       state: "state-1",
       createdAt: "2026-06-30T00:00:00.000Z",
       clientConfig: {
@@ -188,7 +199,7 @@ describe("D1RuntimeDatabase", () => {
     const database = new D1RuntimeDatabase(new SqliteD1Database(), { secretCodec: new AesGcmSecretCodec("saas-test") });
     const tokens = new RuntimeTokenService(database.runtimeTokenStore);
 
-    const created = await tokens.createToken("Claude Desktop", {
+    const created = await tokens.createToken(migratedOwnerId, "Claude Desktop", {
       allowedActions: ["github.*"],
       blockedActions: ["github.delete_repository"],
       allowedProxies: ["github"],
@@ -240,7 +251,7 @@ describe("D1RuntimeDatabase", () => {
   it("defaults omitted allowedConnections to an unrestricted empty list", async () => {
     const database = new D1RuntimeDatabase(new SqliteD1Database(), { secretCodec: new AesGcmSecretCodec("saas-test") });
     const tokens = new RuntimeTokenService(database.runtimeTokenStore);
-    const created = await tokens.createToken("Open token");
+    const created = await tokens.createToken(migratedOwnerId, "Open token");
     expect(created.record.allowedConnections).toEqual([]);
     await expect(tokens.listTokens()).resolves.toMatchObject([{ allowedConnections: [] }]);
     await expect(tokens.resolveToken(created.token)).resolves.toMatchObject({ allowedConnections: [] });
@@ -249,7 +260,7 @@ describe("D1RuntimeDatabase", () => {
   it("defaults missing allowedConnections to an unrestricted empty list", async () => {
     const d1 = new SqliteD1Database();
     d1.exec(
-      `insert into runtime_tokens (id, name, token_hash, created_at) values ('legacy-token', 'Legacy', 'legacy-hash', '2026-06-30T00:00:00.000Z')`,
+      `insert into runtime_tokens (id, name, token_hash, created_at, owner) values ('legacy-token', 'Legacy', 'legacy-hash', '2026-06-30T00:00:00.000Z', '${migratedOwnerId}')`,
     );
     const database = new D1RuntimeDatabase(d1);
     await expect(database.runtimeTokenStore.list()).resolves.toMatchObject([
@@ -285,6 +296,7 @@ describe("D1RuntimeDatabase", () => {
 
     const results = await Promise.all([
       database.idempotencyStore.claim({
+        owner: migratedOwnerId,
         keyHash: "key-1",
         requestHash: "request-1",
         claimId: "claim-1",
@@ -292,6 +304,7 @@ describe("D1RuntimeDatabase", () => {
         expiresAt: "2026-07-01T00:00:00.000Z",
       }),
       database.idempotencyStore.claim({
+        owner: migratedOwnerId,
         keyHash: "key-1",
         requestHash: "request-1",
         claimId: "claim-2",
@@ -312,11 +325,18 @@ describe("D1RuntimeDatabase", () => {
     await d1
       .prepare(
         `
-        insert into idempotency_records (key_hash, claim_id, request_hash, state, response_value, created_at, expires_at)
-        values (?, ?, ?, 'in_progress', null, ?, ?)
+        insert into idempotency_records (owner, key_hash, claim_id, request_hash, state, response_value, created_at, expires_at)
+        values (?, ?, ?, ?, 'in_progress', null, ?, ?)
       `,
       )
-      .bind("key-1", "claim-existing", "request-1", "2026-06-29T23:59:59.000Z", "2026-06-30T00:00:01.000Z")
+      .bind(
+        migratedOwnerId,
+        "key-1",
+        "claim-existing",
+        "request-1",
+        "2026-06-29T23:59:59.000Z",
+        "2026-06-30T00:00:01.000Z",
+      )
       .run();
     const racing = new SweepingD1Database(d1);
     racing.armSweep("key-1");
@@ -324,6 +344,7 @@ describe("D1RuntimeDatabase", () => {
 
     await expect(
       database.idempotencyStore.claim({
+        owner: migratedOwnerId,
         keyHash: "key-1",
         requestHash: "request-1",
         claimId: "claim-racing",
@@ -336,6 +357,7 @@ describe("D1RuntimeDatabase", () => {
   it("detects idempotency conflicts and replays completed responses", async () => {
     const database = new D1RuntimeDatabase(new SqliteD1Database(), { secretCodec: new AesGcmSecretCodec("saas-test") });
     const claim = {
+      owner: migratedOwnerId,
       keyHash: "key-1",
       requestHash: "request-1",
       claimId: "claim-1",
@@ -351,6 +373,7 @@ describe("D1RuntimeDatabase", () => {
     const response = successResponse({ id: "message-1" });
     await expect(
       database.idempotencyStore.complete({
+        owner: migratedOwnerId,
         keyHash: claim.keyHash,
         requestHash: claim.requestHash,
         claimId: claim.claimId,
@@ -368,6 +391,7 @@ describe("D1RuntimeDatabase", () => {
     const d1 = new SqliteD1Database();
     const database = new D1RuntimeDatabase(d1);
     const claim = {
+      owner: migratedOwnerId,
       keyHash: "key-1",
       requestHash: "request-1",
       claimId: "claim-1",
@@ -395,6 +419,7 @@ describe("D1RuntimeDatabase", () => {
   it("expires claims without allowing stale executions to complete their replacements", async () => {
     const database = new D1RuntimeDatabase(new SqliteD1Database(), { secretCodec: new AesGcmSecretCodec("saas-test") });
     const oldClaim = {
+      owner: migratedOwnerId,
       keyHash: "key-1",
       requestHash: "request-1",
       claimId: "claim-old",
@@ -413,6 +438,7 @@ describe("D1RuntimeDatabase", () => {
     await expect(database.idempotencyStore.claim(newClaim)).resolves.toEqual({ kind: "acquired" });
     await expect(
       database.idempotencyStore.complete({
+        owner: migratedOwnerId,
         keyHash: oldClaim.keyHash,
         requestHash: oldClaim.requestHash,
         claimId: oldClaim.claimId,
@@ -424,6 +450,7 @@ describe("D1RuntimeDatabase", () => {
     const response = successResponse({ source: "new" });
     await expect(
       database.idempotencyStore.complete({
+        owner: migratedOwnerId,
         keyHash: newClaim.keyHash,
         requestHash: newClaim.requestHash,
         claimId: newClaim.claimId,
@@ -440,6 +467,7 @@ describe("D1RuntimeDatabase", () => {
       secretCodec: new AesGcmSecretCodec("local-test-key"),
     });
     const claim = {
+      owner: migratedOwnerId,
       keyHash: "key-1",
       requestHash: "request-1",
       claimId: "claim-1",
@@ -450,6 +478,7 @@ describe("D1RuntimeDatabase", () => {
 
     await database.idempotencyStore.claim(claim);
     await database.idempotencyStore.complete({
+      owner: migratedOwnerId,
       keyHash: claim.keyHash,
       requestHash: claim.requestHash,
       claimId: claim.claimId,
@@ -470,7 +499,7 @@ describe("D1RuntimeDatabase", () => {
     await database.runLogStore.add(createRun("run-2", "2026-06-30T00:00:01.000Z"));
     await database.runLogStore.add(createRun("run-3", "2026-06-30T00:00:02.000Z"));
 
-    await expect(database.runLogStore.list()).resolves.toMatchObject({
+    await expect(database.runLogStore.list(migratedOwnerId)).resolves.toMatchObject({
       items: [{ id: "run-3" }, { id: "run-2" }],
     });
   });
@@ -482,11 +511,11 @@ describe("D1RuntimeDatabase", () => {
     await database.runLogStore.add(createRun("run-2", "2026-06-30T00:00:01.000Z"));
     await database.runLogStore.add(createRun("run-3", "2026-06-30T00:00:02.000Z"));
 
-    const first = await database.runLogStore.list({ limit: 2 });
+    const first = await database.runLogStore.list(migratedOwnerId, { limit: 2 });
     expect(first.items.map((run) => run.id)).toEqual(["run-3", "run-2"]);
     expect(first.nextCursor).toBeTruthy();
 
-    const second = await database.runLogStore.list({ limit: 2, cursor: first.nextCursor });
+    const second = await database.runLogStore.list(migratedOwnerId, { limit: 2, cursor: first.nextCursor });
     expect(second.items.map((run) => run.id)).toEqual(["run-1"]);
     expect(second.nextCursor).toBeUndefined();
   });
@@ -498,11 +527,15 @@ describe("D1RuntimeDatabase", () => {
     await database.runLogStore.add(createRun("hackernews-1", "2026-06-30T00:00:01.000Z", "news.get_top_stories"));
     await database.runLogStore.add(createRun("gmail-2", "2026-06-30T00:00:02.000Z", "mail.list_threads", "gmail"));
 
-    const first = await database.runLogStore.list({ service: "gmail", limit: 1 });
+    const first = await database.runLogStore.list(migratedOwnerId, { service: "gmail", limit: 1 });
     expect(first.items.map((run) => run.id)).toEqual(["gmail-2"]);
     expect(first.nextCursor).toBeTruthy();
 
-    const second = await database.runLogStore.list({ service: "gmail", limit: 1, cursor: first.nextCursor });
+    const second = await database.runLogStore.list(migratedOwnerId, {
+      service: "gmail",
+      limit: 1,
+      cursor: first.nextCursor,
+    });
     expect(second.items.map((run) => run.id)).toEqual(["gmail-1"]);
     expect(second.nextCursor).toBeUndefined();
   });
@@ -519,10 +552,10 @@ describe("D1RuntimeDatabase", () => {
     await database.runLogStore.add(match);
 
     await expect(
-      database.runLogStore.list({ actionId: "gmail.send_message", caller: "mcp", ok: false }),
+      database.runLogStore.list(migratedOwnerId, { actionId: "gmail.send_message", caller: "mcp", ok: false }),
     ).resolves.toMatchObject({ items: [{ id: "run-match" }] });
-    await expect(database.runLogStore.get("run-match")).resolves.toEqual(match);
-    await expect(database.runLogStore.get("missing")).resolves.toBeUndefined();
+    await expect(database.runLogStore.get(migratedOwnerId, "run-match")).resolves.toEqual(match);
+    await expect(database.runLogStore.get(migratedOwnerId, "missing")).resolves.toBeUndefined();
   });
 
   it("keeps an inserted run when retention cleanup fails", async () => {
@@ -538,7 +571,7 @@ describe("D1RuntimeDatabase", () => {
     await expect(database.runLogStore.add(createRun("run-2", "2026-06-30T00:00:01.000Z"))).resolves.toEqual({
       retentionApplied: false,
     });
-    await expect(database.runLogStore.get("run-2")).resolves.toMatchObject({ id: "run-2" });
+    await expect(database.runLogStore.get(migratedOwnerId, "run-2")).resolves.toMatchObject({ id: "run-2" });
   });
 
   it("upserts the marketplace config and provider preferences", async () => {
@@ -614,6 +647,7 @@ describe("D1RuntimeDatabase", () => {
 
 function createRun(id: string, startedAt: string, actionId = "hackernews.get_top_stories", service = "hackernews") {
   return {
+    owner: migratedOwnerId,
     id,
     service,
     actionId,
@@ -643,6 +677,7 @@ describe("D1 connection requests", () => {
     database = new D1RuntimeDatabase(new SqliteD1Database(), { secretCodec: new AesGcmSecretCodec("saas-test") });
   });
   connectionRequestStoreTests(() => database);
+  ownerSeparationTests(() => database);
   triggerStoreTests(() => database);
   saasProjectStoreTests(() => database);
 });
@@ -727,13 +762,13 @@ class SweepingPreparedStatement implements D1PreparedStatementBinding {
 
   /** The key this statement would insert, when it is an idempotency insert. */
   insertKeyHash(): string | undefined {
-    return this.query.includes("insert into idempotency_records") ? String(this.values[0]) : undefined;
+    return this.query.includes("insert into idempotency_records") ? String(this.values[1]) : undefined;
   }
 
   async run(): Promise<{ success: boolean; meta: { changes?: number } }> {
     const result = await this.statement.run();
     if (this.query.includes("insert into idempotency_records") && (result.meta.changes ?? 0) === 0) {
-      await this.owner.sweepAfterInsertConflict(String(this.values[0]));
+      await this.owner.sweepAfterInsertConflict(String(this.values[1]));
     }
     return result;
   }

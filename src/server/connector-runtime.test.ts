@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ProviderHttpAttempt } from "../core/provider-http-dispatch.ts";
 import type { ConnectorRuntime, ConnectorRuntimeOptions } from "./connector-runtime.ts";
 
@@ -6,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getProviderNetworkPolicy } from "../core/provider-network-policy.ts";
+import { migratedOwnerId } from "../owner.ts";
+import { ownerHeader } from "./api/request-owner.ts";
 import { createConnectorRuntime } from "./connector-runtime.ts";
 import { AesGcmSecretCodec } from "./secrets/secret-codec.ts";
 import { SqliteRuntimeDatabase } from "./storage/sqlite/runtime-store.ts";
@@ -153,13 +156,14 @@ describe("headless runtime", () => {
       },
     });
     expect((await request("/v1/connections/ninjapear/connect/api-key", { apiKey: "fixture-secret" })).status).toBe(200);
-    const accounts = (await (await request("/v1/apps", undefined, "runtime-token")).json()).data;
+    const token = await storedToken();
+    const accounts = (await (await request("/v1/apps", undefined, token)).json()).data;
     deny = true;
     const executed = await runtime.fetch(
       new Request(`${publicOrigin}/v1/actions/ninjapear.get_credit_balance`, {
         method: "POST",
         headers: {
-          authorization: "Bearer runtime-token",
+          authorization: `Bearer ${token}`,
           "content-type": "application/json",
           "x-oo-connector-alias": accounts[0].alias,
         },
@@ -194,7 +198,8 @@ describe("headless runtime", () => {
     expect(saved.status).toBe(200);
     const connection = (await saved.json()).data;
     expect(attempts[0]?.context).toMatchObject({ operation: "credential_validation", service: "github" });
-    const accounts = (await (await request("/v1/apps", undefined, "runtime-token")).json()).data;
+    const token = await storedToken();
+    const accounts = (await (await request("/v1/apps", undefined, token)).json()).data;
     deny = true;
     for (const [route, body] of [
       ["/v1/actions/github.get_current_user", { input: {}, connectionId: "untrusted" }],
@@ -204,7 +209,7 @@ describe("headless runtime", () => {
         new Request(`${publicOrigin}${route}`, {
           method: "POST",
           headers: {
-            authorization: "Bearer runtime-token",
+            authorization: `Bearer ${token}`,
             "content-type": "application/json",
             "x-oo-connector-alias": accounts[0].alias,
           },
@@ -249,13 +254,14 @@ describe("headless runtime", () => {
     expect(saved.status).toBe(200);
     const connection = (await saved.json()).data;
     expect(JSON.stringify(connection)).not.toContain("fixture-provider-secret");
-    const accounts = await (await request("/v1/apps", undefined, "runtime-token")).json();
+    const token = await storedToken();
+    const accounts = await (await request("/v1/apps", undefined, token)).json();
     const alias = accounts.data[0].alias;
     const executed = await runtime.fetch(
       new Request(`${publicOrigin}/v1/actions/github.get_current_user`, {
         method: "POST",
         headers: {
-          authorization: "Bearer runtime-token",
+          authorization: `Bearer ${token}`,
           "content-type": "application/json",
           "x-oo-connector-alias": alias,
         },
@@ -404,12 +410,13 @@ describe("headless runtime", () => {
           started();
         }),
     );
-    const accounts = (await (await request("/v1/apps", undefined, "runtime-token")).json()).data;
+    const token = await storedToken();
+    const accounts = (await (await request("/v1/apps", undefined, token)).json()).data;
     const running = runtime.fetch(
       new Request(`${publicOrigin}/v1/proxy/github`, {
         method: "POST",
         headers: {
-          authorization: "Bearer runtime-token",
+          authorization: `Bearer ${token}`,
           "content-type": "application/json",
           "x-oo-connector-alias": accounts[0].alias,
         },
@@ -446,7 +453,7 @@ describe("headless runtime", () => {
       target.fetch(
         new Request(`${publicOrigin}/api/connections/github`, {
           method: "PUT",
-          headers: { authorization: "Bearer admin-token", "content-type": "application/json" },
+          headers: adminHeaders,
           body: JSON.stringify({ authType: "api_key", values: { apiKey: "fixture-secret" } }),
         }),
       );
@@ -481,7 +488,7 @@ describe("headless runtime", () => {
       target.fetch(
         new Request(`${publicOrigin}/api/connections/kobotoolbox`, {
           method: "PUT",
-          headers: { authorization: "Bearer admin-token", "content-type": "application/json" },
+          headers: adminHeaders,
           body: JSON.stringify({
             authType: "api_key",
             values: { apiKey: "fixture-secret", baseUrl: "https://10.0.0.5" },
@@ -532,7 +539,7 @@ it("starts persisted cleanup without HTTP traffic and waits for its abort on clo
     connectionRequestId: crypto.randomUUID(),
     connectionId: crypto.randomUUID(),
     connectionName: "cleanup",
-    owner: "admin",
+    owner: migratedOwnerId,
     service: "github",
     managedProjectId: "managed",
     providerConfigId: "config",
@@ -547,7 +554,7 @@ it("starts persisted cleanup without HTTP traffic and waits for its abort on clo
     comment: null,
     profile: { accountId: "user", displayName: "User", grantedScopes: [] },
   });
-  await database.connectionRequestStore.cancelSaas(lease.pending.connectionRequestId, "admin");
+  await database.connectionRequestStore.cancelSaas(lease.pending.connectionRequestId, migratedOwnerId);
   database.close();
   const fetcher = vi.fn<typeof fetch>(() => new Promise(() => {}));
   vi.stubGlobal("fetch", fetcher);
@@ -581,6 +588,18 @@ async function fixture(services = ["github"]): Promise<ConnectorRuntimeOptions> 
   };
 }
 
+const adminHeaders = {
+  authorization: "Bearer admin-token",
+  "content-type": "application/json",
+  [ownerHeader]: migratedOwnerId,
+};
+
+/** The static runtime token has no connection owner, so calls that use a connection take a stored token. */
+async function storedToken(): Promise<string> {
+  const response = await request("/api/runtime-tokens", { name: "host", allowedProxies: ["*"] });
+  return ((await response.json()) as { token: string }).token;
+}
+
 function request(
   path: string,
   body?: unknown,
@@ -590,7 +609,7 @@ function request(
   return runtime!.fetch(
     new Request(`${publicOrigin}${path}`, {
       method,
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", [ownerHeader]: migratedOwnerId },
       body: body === undefined ? undefined : JSON.stringify(body),
     }),
   );

@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type {
   IntegrationDefinition,
   IntegrationStateContext,
@@ -15,7 +16,7 @@ import { randomUUIDv7 } from "../core/uuid-v7.ts";
 import { canonicalJsonBytes, digestBytes } from "./common/encoding.ts";
 export type SubscriptionOwner = Pick<
   TriggerSubscription,
-  "tokenId" | "service" | "connectionId" | "triggerId" | "connectionRevision" | "providerAccountId"
+  "tokenId" | "ownerId" | "service" | "connectionId" | "triggerId" | "connectionRevision" | "providerAccountId"
 >;
 export async function subscriptionId(owner: SubscriptionOwner, requestKey: string): Promise<string> {
   return digestBytes(
@@ -106,6 +107,7 @@ export async function executeSubscription(
     throw new ExecutionError("trigger_not_found", "Subscription not found", "not_found");
   }
   if (
+    existing.ownerId !== owner.ownerId ||
     existing.tokenId !== owner.tokenId ||
     existing.service !== owner.service ||
     existing.connectionId !== owner.connectionId ||

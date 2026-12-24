@@ -9,7 +9,8 @@ Managed provider actions can be configured through the [Connector Marketplace](m
   opening a listener; the Worker answers every request with 503. The `migrate` command needs neither.
 - `/v1` and `/mcp` always need a runtime token (`OOMOL_CONNECT_RUNTIME_TOKEN` or one created through
   `POST /api/runtime-tokens`), a verified JWT, or MCP OAuth. `POST /v1/actions/:actionId` also accepts
-  the admin token.
+  the admin token. A JWT, the static runtime token and the MCP OAuth legacy token have no
+  [connection owner](runtime-api.md#connection-owners): use a stored token to run actions or reach connections.
 - Downloading a transit file (`GET /api/files/:fileId`) needs a runtime or admin credential, so a
   `downloadUrl` cannot be fetched anonymously: not by a third party, and not by an action that takes a plain
   URL. Actions with a transit-file input take the `fileId` and are not affected.
@@ -83,15 +84,15 @@ or PostgreSQL database, while
 Cloudflare Workers store them in D1. Persistent tokens have independent Action rules, provider
 proxy grants, and optional connection grants. A new token has no proxy access until its
 `allowedProxies` includes a provider service or `*`; those grants can only narrow the deployment
-and runtime proxy policy. `allowedConnections` is omitted or `[]` for unrestricted connection
-access and is not a deployment setting: there is no `OOMOL_CONNECT_ALLOWED_CONNECTIONS` variable.
+and runtime proxy policy. `allowedConnections` is omitted or `[]` to grant every connection of the
+token's [owner](runtime-api.md#connection-owners) and is not a deployment setting: there is no `OOMOL_CONNECT_ALLOWED_CONNECTIONS` variable.
 A non-empty list grants exact stable, opaque IDs returned by the connection APIs. Include the
 default connection's ID if unnamed HTTP, MCP, or proxy requests should succeed. Virtual `no_auth`
 connections do not require a grant. Create requests may omit the field; updates must send
 `allowedConnections` so a PUT cannot drop an existing restriction.
 `OOMOL_CONNECT_RUNTIME_TOKEN` remains available for bootstrap scripts and backward compatibility.
-Because the bootstrap token has no stored policy, its proxy access is controlled by the deployment
-and runtime rules, while its connection access remains unrestricted.
+The bootstrap token has no [connection owner](runtime-api.md#connection-owners), so it lists providers and actions only:
+action search, connections, actions, the proxy and MCP tools answer `403 connection_owner_required`.
 
 ## Runtime database
 
@@ -149,7 +150,8 @@ Clients send the access token as `Authorization: Bearer <jwt>`.
 
 JWT authentication is additive: the bootstrap runtime token and persistent `oct_...` tokens remain
 valid when JWT verification is configured. For a JWT-only deployment, leave
-`OOMOL_CONNECT_RUNTIME_TOKEN` unset and revoke any persistent runtime tokens. JWTs do not grant
+`OOMOL_CONNECT_RUNTIME_TOKEN` unset and revoke any persistent runtime tokens. JWTs have no
+[connection owner](runtime-api.md#connection-owners), so a JWT-only deployment only lists providers and actions. JWTs do not grant
 access to the admin API or docs, which need `OOMOL_CONNECT_ADMIN_TOKEN`.
 
 OpenConnector acts only as a resource server. It does not implement OIDC discovery or login, accept
