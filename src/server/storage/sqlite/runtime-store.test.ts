@@ -25,7 +25,9 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
 
-describe("SqliteRuntimeDatabase", () => {
+// Every case creates a database file and commits each migration to disk, and several open it twice. That is real
+// disk work: on a loaded CI runner single cases took over the 5 s default.
+describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
   it("logs applied migrations and the ready state", async () => {
     const databasePath = await createDatabasePath();
     const entries: Array<{ fields: Record<string, unknown>; message: string }> = [];
