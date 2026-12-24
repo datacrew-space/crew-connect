@@ -1,7 +1,10 @@
 # Caller for the shared CI. Keep the jobs you use and delete the rest.
 # Pin every `uses:` and `tooling-ref` to the same reviewed commit SHA of datacrew-space/ci-workflows
 # (change both together when you bump). A bump is then one reviewed change per repository.
-# LIBRARY VARIANT (`instantiate_scaffold.py --library`): GitHub-hosted runners only, so there is no runner selector.
+# Public repository, self-hosted for trusted accounts only (datacrew-space/ci-workflows ADR 0002, addendum
+# 2026-12-16). The `runner` job picks the runner: cubby only when CI_RUNNER_GATE is `enforced` and every account
+# involved is trusted, GitHub-hosted otherwise. A pull request can edit this file, so the protection for the
+# machine is the runner's own job-started hook (`public=gated` in infra-cubby `apps/github-runner/repos.txt`).
 name: CI
 
 on:
@@ -20,13 +23,21 @@ permissions:
   contents: read
 
 jobs:
+  runner:
+    uses: datacrew-space/ci-workflows/.github/workflows/select-runner.yml@17eac7e8d11c67015077bc0fb72b06518010612b
+    permissions:
+      contents: read
+    with:
+      tooling-ref: 17eac7e8d11c67015077bc0fb72b06518010612b
+      trusted-runs-on: ${{ vars.CI_RUNS_ON }}
+      trusted-actors: '["jaewilson07","alix-at-dc"]'
 
-  # The Node app: lint, test, build, (there is no browser check yet). Chrome is on the
-  # GitHub-hosted image.
+  # The Node app: lint, test and build. There is no browser check yet.
   # It needs these scripts in package.json and a lockfile. Set `working-directory` below when package.json is not at
   # the repository root.
   node:
-    runs-on: ubuntu-latest
+    needs: runner
+    runs-on: ${{ fromJSON(needs.runner.outputs.runs-on) }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -55,13 +66,18 @@ jobs:
   ci-ok:
     name: ci-ok
     needs:
+      - runner
       - node
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.runner.outputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       # No hand-kept list: this reads every job in `needs`, so a job you add there is gated automatically.
       # The gate fails when a needed job failed or was cancelled; a job skipped on purpose does not fail it.
+      # A skipped or failed selector leaves its dependents skipped, which must not pass the gate.
+      - name: Fail unless the selector succeeded
+        if: ${{ needs.runner.result != 'success' }}
+        run: exit 1
       - name: Fail when a needed job failed or was cancelled
         if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
         env:
