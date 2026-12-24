@@ -53,33 +53,13 @@ spec:
             - configMapRef:
                 name: {{ include "open-connector.fullname" . }}
           env:
-            {{- if .Values.secret.existingSecret }}
-            {{- range $key := .Values.secret.secretKeys }}
-            {{- if eq $key "adminToken" }}
-            - name: {{ include "open-connector.secretEnvName" $key }}
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $.Values.secret.existingSecret }}
-                  key: {{ $key }}
-                  optional: false
-            {{- else }}
-            - name: {{ include "open-connector.secretEnvName" $key }}
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $.Values.secret.existingSecret }}
-                  key: {{ $key }}
-                  optional: true
-            {{- end }}
-            {{- end }}
-            {{- else }}
             {{- range $key := .Values.secret.secretKeys }}
             - name: {{ include "open-connector.secretEnvName" $key }}
               valueFrom:
                 secretKeyRef:
                   name: {{ include "open-connector.secretName" $ }}
                   key: {{ $key }}
-                  optional: true
-            {{- end }}
+                  optional: {{ not (has $key (list "adminToken" "encryptionKey")) }}
             {{- end }}
             {{- if and .Values.database.enabled .Values.database.existingUrlSecret }}
             - name: OOMOL_CONNECT_DATABASE_URL

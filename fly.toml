@@ -1,3 +1,4 @@
+# Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 # Change this to the globally unique Fly app name you create with `fly apps create`.
 app = "my-open-connector"
 primary_region = "iad"
@@ -5,6 +6,8 @@ primary_region = "iad"
 [build]
 dockerfile = "docker/Dockerfile"
 
+# Set OOMOL_CONNECT_ADMIN_TOKEN and OOMOL_CONNECT_ENCRYPTION_KEY with `fly secrets set` before the first
+# deploy; the server refuses to start without them.
 [env]
 NODE_ENV = "production"
 PORT = "3000"

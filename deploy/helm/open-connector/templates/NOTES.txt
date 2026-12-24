@@ -9,24 +9,13 @@ The release is configured with a single replica and a ClusterIP service.
   kubectl --namespace {{ .Release.Namespace }} port-forward \
     svc/{{ include "open-connector.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
 
-Then open:
+Then open (both need the admin token):
 
-  - Web console:  http://localhost:{{ .Values.service.port }}
   - API docs:     http://localhost:{{ .Values.service.port }}/docs
   - OpenAPI:      http://localhost:{{ .Values.service.port }}/openapi.json
-  - Health:       http://localhost:{{ .Values.service.port }}/health
+  - Health:       http://localhost:{{ .Values.service.port }}/health (no token)
 
-{{- if and (not .Values.secret.adminToken) (not .Values.secret.existingSecret) }}
-
-WARNING: insecureDevelopment is enabled and no admin token is set. The
-admin API, docs, and web console are completely unauthenticated. Set
-`secret.adminToken` (or wire an existing Secret) before exposing this
-release outside the loopback.
-{{- else }}
-
-The admin surfaces (/api, /docs, web console) require the configured
-admin token.
-{{- end }}
+The web console is disabled.
 
 ==========================================================================
   First-call smoke test
@@ -49,9 +38,11 @@ database automatically on first start.
 
 {{- end }}
 
-Smoke-test a no-auth Action:
+Smoke-test a no-auth Action. /v1 needs a runtime token: `secret.runtimeToken`,
+or one created through POST /api/runtime-tokens with the admin token.
 
   curl -s -X POST http://localhost:{{ .Values.service.port }}/v1/actions/hackernews.get_top_stories \
+    -H "authorization: Bearer $RUNTIME_TOKEN" \
     -H 'content-type: application/json' \
     -d '{"input":{}}'
 
@@ -61,8 +52,8 @@ Smoke-test a no-auth Action:
 
 Before exposing this runtime to the public:
 
-  [ ] Set `secret.encryptionKey` to a long random value.
-  [ ] Set `secret.adminToken` and gate /api, /docs, / via Ingress + auth.
+  [ ] Use long random values for `secret.encryptionKey` and `secret.adminToken`,
+      and gate /api and /docs via Ingress + auth.
   [ ] Set `image.tag` (e.g. "v1.4.0") or `imageDigest` to a pinned
       version, not "latest".
   [ ] Enable `ingress` and `networkPolicy` (with an
