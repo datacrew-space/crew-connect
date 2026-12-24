@@ -6,6 +6,7 @@ import type { RuntimeDatabase } from "./runtime-database.ts";
 import type { RunLog } from "./runtime-store.ts";
 
 import { describe, expect, it } from "vitest";
+import { CredentialResolver } from "../../credential-resolver.ts";
 import { parseOwnerId } from "../../owner.ts";
 import { RuntimeTokenService } from "./runtime-token-service.ts";
 
@@ -50,6 +51,46 @@ export function ownerSeparationTests(getDatabase: () => RuntimeDatabase): void {
 
       await store.delete(second, service, "work");
       await expect(store.get(first, service, "work")).resolves.toMatchObject({ id: mine.id });
+    });
+
+    it("refreshes same-named OAuth connections of two owners each on its own, even with one refresh token", async () => {
+      const { connectionStore: store } = getDatabase();
+      const service = `service-${crypto.randomUUID()}`;
+      const spent: Extract<ResolvedCredential, { authType: "oauth2" }> = {
+        authType: "oauth2",
+        accessToken: "expired",
+        refreshToken: "shared-refresh-token",
+        tokenType: "Bearer",
+        expiresAt: "2026-01-01T00:00:00.000Z",
+        profile: apiKey("account").profile,
+        metadata: {},
+      };
+      const connect = async (who: OwnerId, name: string) => {
+        const stored = await store.set(who, service, "work", { ...spent, metadata: { name } });
+        return { ...stored, source: "local" as const };
+      };
+      const mine = await connect(first, "first");
+      const theirs = await connect(second, "second");
+      const resolver = new CredentialResolver({
+        store,
+        oauthCredentials: {
+          refresh: async (_service, current) => ({
+            ...current,
+            accessToken: `fresh-${String(current.metadata.name)}`,
+            expiresAt: "2099-01-01T00:00:00.000Z",
+          }),
+        },
+      });
+
+      const [a, b] = await Promise.all([resolver.resolve(mine), resolver.resolve(theirs)]);
+
+      expect([a, b]).toMatchObject([{ accessToken: "fresh-first" }, { accessToken: "fresh-second" }]);
+      await expect(store.get(first, service, "work")).resolves.toMatchObject({
+        credential: { accessToken: "fresh-first" },
+      });
+      await expect(store.get(second, service, "work")).resolves.toMatchObject({
+        credential: { accessToken: "fresh-second" },
+      });
     });
 
     it("retires one owner's alias without retiring the other's", async () => {

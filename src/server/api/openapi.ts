@@ -912,7 +912,7 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
               "Trigger IDs explicitly granted to this token. Omit or leave empty to deny all Trigger operations.",
             ),
             allowedConnections: connectionIdArraySchema(
-              "Stable connection IDs granted to this stored runtime token. An empty list is unrestricted connection access. IDs are opaque values returned by the connection APIs. Virtual no_auth connections do not require grants.",
+              "Stable connection IDs granted to this stored runtime token. An empty list grants every connection of the token's owner. IDs are opaque values returned by the connection APIs. Virtual no_auth connections do not require grants.",
             ),
             createdAt: jsonSchema.string({ description: "Creation timestamp." }),
             lastUsedAt: jsonSchema.string({ description: "Last successful use timestamp." }),
@@ -944,7 +944,7 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
               "Trigger IDs explicitly granted to this token. Omit or leave empty to deny all Trigger operations.",
             ),
             allowedConnections: connectionIdArraySchema(
-              "Optional stable connection IDs granted to the new token. Omit or leave empty for unrestricted connection access. A non-empty list matches exact opaque IDs returned by the connection APIs. Virtual no_auth connections do not require grants.",
+              "Optional stable connection IDs granted to the new token. Omit or leave empty to grant every connection of the token's owner. A non-empty list matches exact opaque IDs returned by the connection APIs. Virtual no_auth connections do not require grants.",
             ),
           },
           {
@@ -963,7 +963,7 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
               "Trigger IDs explicitly granted to this token. Omit or leave empty to deny all Trigger operations.",
             ),
             allowedConnections: connectionIdArraySchema(
-              "Stable connection IDs granted to this stored token. An empty list is unrestricted connection access. A non-empty list matches exact opaque IDs returned by the connection APIs. Virtual no_auth connections do not require grants.",
+              "Stable connection IDs granted to this stored token. An empty list grants every connection of the token's owner. A non-empty list matches exact opaque IDs returned by the connection APIs. Virtual no_auth connections do not require grants.",
             ),
           },
           {

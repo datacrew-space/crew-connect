@@ -6,7 +6,7 @@ import type { PGliteTestServer } from "./test-database.ts";
 import { setImmediate, setTimeout } from "node:timers/promises";
 import { Client, Pool } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { migratedOwnerId } from "../../../owner.ts";
+import { migratedOwnerId, parseOwnerId } from "../../../owner.ts";
 import { AesGcmSecretCodec } from "../../secrets/secret-codec.ts";
 import { connectionRequestStoreTests } from "../connection-request-store.cases.ts";
 import { defaultMigrationSource } from "../migration-source.ts";
@@ -319,6 +319,25 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
   connectionRequestStoreTests(() => database);
   ownerSeparationTests(() => database);
   triggerStoreTests(() => database);
+
+  it("rotates the key for same-named connections of two owners without crossing them", async () => {
+    const other = parseOwnerId("owner-second")!;
+    await database.close();
+    database = await PostgresRuntimeDatabase.open(testServer.url, { secretCodec: new AesGcmSecretCodec("old-key") });
+    await database.connectionStore.set(migratedOwnerId, "github", "default", githubCredential("first-token"));
+    await database.connectionStore.set(other, "github", "default", githubCredential("second-token"));
+    await database.rotateSecretCodec(new AesGcmSecretCodec("new-key"));
+    await database.close();
+
+    database = await PostgresRuntimeDatabase.open(testServer.url, { secretCodec: new AesGcmSecretCodec("new-key") });
+    await expect(database.connectionStore.get(migratedOwnerId, "github", "default")).resolves.toMatchObject({
+      credential: { apiKey: "first-token" },
+    });
+    await expect(database.connectionStore.get(other, "github", "default")).resolves.toMatchObject({
+      credential: { apiKey: "second-token" },
+    });
+    await database.resetRuntimeData();
+  });
 
   it("persists connections and OAuth data across database instances", async () => {
     const connection = await database.connectionStore.set(

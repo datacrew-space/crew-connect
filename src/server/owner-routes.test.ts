@@ -428,6 +428,37 @@ const exempt: Record<string, string> = {
   "DELETE /api/oauth/configs/:service": "OAuth client settings stay global.",
 };
 
+const disabledProbes = [
+  "GET /api/trigger-subscriptions",
+  "POST /api/trigger-subscriptions/:id/cancel",
+  "POST /api/trigger-subscriptions/:id/abandon",
+  "POST /api/oauth/connection-requests/:id/sync",
+];
+
+const globalSettings = "Global administration; reads no owner record.";
+const disabledElsewhere: Record<string, string> = {
+  "POST /v1/providers/:service/triggers/:triggerId/execute": "Takes runtime tokens only; tested below.",
+  "POST /v1/providers/microsoft_teams_bot/events/verify": "Takes the event verify token; tested below.",
+  "POST /v1/providers/slackbot/events/verify": "Uses the global OAuth client settings; reads no owner record.",
+  "GET /v1/providers/:service/trigger-permissions": "Catalog only.",
+  "GET /oauth/saas/complete": "Public completion page; finds the pending sign-in by the owner and id in its URL.",
+  "GET /api/auth/session": "Console session; reads no record.",
+  "POST /api/auth/logout": "Console session; reads no record.",
+  "GET /api/marketplace": globalSettings,
+  "GET /api/marketplace/discovery": globalSettings,
+  "PUT /api/marketplace": globalSettings,
+  "PATCH /api/marketplace": globalSettings,
+  "DELETE /api/marketplace": globalSettings,
+  "GET /api/provider-preferences": globalSettings,
+  "PATCH /api/provider-preferences/:service": globalSettings,
+  "GET /api/oauth/managed-project": globalSettings,
+  "PUT /api/oauth/managed-project": globalSettings,
+  "DELETE /api/oauth/managed-project": globalSettings,
+  "GET /api/oauth/managed-project/provider-configs": globalSettings,
+  "GET /api/oauth/sources/:service": globalSettings,
+  "PUT /api/oauth/sources/:service": globalSettings,
+};
+
 const servedRoutes = [...routeClasses].filter(([, routeClass]) => routeClass !== "disabled").map(([route]) => route);
 
 describe("owner separation over HTTP and MCP", () => {
@@ -622,28 +653,31 @@ describe("owner separation over HTTP and MCP", () => {
   );
 
   // Route groups this fork does not serve, mounted so that turning one on cannot go round the owner check.
-  it.each([
-    ["GET", "/api/trigger-subscriptions"],
-    ["POST", "/api/trigger-subscriptions/some-id/cancel"],
-    ["POST", "/api/trigger-subscriptions/some-id/abandon"],
-    ["POST", "/api/oauth/connection-requests/some-id/sync"],
-  ])("requires an owner on a disabled route: %s %s", async (method, path) => {
-    const world = await World.create({ mountDisabledRoutes: true });
-    const body = method === "POST" ? {} : undefined;
-    const headers = { "x-openconnector-request": "sync" };
-
-    const admin = await world.send(method, path, {
-      headers: { authorization: "Bearer admin", ...headers },
-      body,
-    });
-    expect(admin.status).toBe(400);
-    expect(JSON.stringify(admin.body)).toContain(ownerHeader);
-    const ownerless = await world.runtime("static-token", method, path, {
-      headers: { ...headers, [ownerHeader]: ownerA },
-      body,
-    });
-    expect([401, 403]).toContain(ownerless.status);
+  it("accounts for every disabled route", () => {
+    const disabled = [...routeClasses].filter(([, routeClass]) => routeClass === "disabled").map(([route]) => route);
+    expect([...disabledProbes, ...Object.keys(disabledElsewhere)].sort()).toEqual(disabled.sort());
   });
+
+  it.each(disabledProbes.map((route) => route.replace(":id", "some-id").split(" ")))(
+    "requires an owner on a disabled route: %s %s",
+    async (method, path) => {
+      const world = await World.create({ mountDisabledRoutes: true });
+      const body = method === "POST" ? {} : undefined;
+      const headers = { "x-openconnector-request": "sync" };
+
+      const admin = await world.send(method!, path!, {
+        headers: { authorization: "Bearer admin", ...headers },
+        body,
+      });
+      expect(admin.status).toBe(400);
+      expect(JSON.stringify(admin.body)).toContain(ownerHeader);
+      const ownerless = await world.runtime("static-token", method!, path!, {
+        headers: { ...headers, [ownerHeader]: ownerA },
+        body,
+      });
+      expect([401, 403]).toContain(ownerless.status);
+    },
+  );
 
   it("refuses trigger execution to the static runtime token and to the administrator", async () => {
     const world = await World.create({ mountDisabledRoutes: true });

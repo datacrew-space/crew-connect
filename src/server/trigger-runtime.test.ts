@@ -13,7 +13,7 @@ import { ConnectionService } from "../connection-service.ts";
 import { ActionPolicyService } from "../core/action-policy.ts";
 import { withProviderNetworkPolicy } from "../core/provider-network-policy.ts";
 import { isPrivateNetworkAccessAllowed } from "../core/request.ts";
-import { migratedOwnerId } from "../owner.ts";
+import { migratedOwnerId, parseOwnerId } from "../owner.ts";
 import { provider as feishu } from "../providers/feishu_app_bot/definition.ts";
 import { provider as github } from "../providers/github/definition.ts";
 import { provider as gmail } from "../providers/gmail/definition.ts";
@@ -23,6 +23,7 @@ import { ProviderLoader } from "../providers/provider-loader.ts";
 import { createProviderFetch } from "../providers/provider-runtime.ts";
 import { provider as zoom } from "../providers/zoom/definition.ts";
 import { TriggerRunner } from "../triggers/trigger-runner.ts";
+import { ownerHeader } from "./api/request-owner.ts";
 import { createConnectApp } from "./connect-app.ts";
 import { TransitFileService } from "./files/transit-files.ts";
 import { actingForOwner } from "./owner-test-client.ts";
@@ -357,6 +358,39 @@ describe("Trigger runtime HTTP boundary", () => {
       },
     );
     expect(mismatched.status).toBe(404);
+  });
+
+  it("answers another owner reaching for a subscription or its connection as for one that does not exist", async () => {
+    const id = await subscription();
+    const intruder = parseOwnerId("owner-intruder")!;
+    const admin = { authorization: "Bearer admin", [ownerHeader]: intruder };
+    const act = async (verb: string, target: string) => {
+      const response = await connector.app.request(`/api/trigger-subscriptions/${encodeURIComponent(target)}/${verb}`, {
+        method: "POST",
+        headers: admin,
+      });
+      return { status: response.status, body: await response.json() };
+    };
+
+    const list = await connector.app.request("/api/trigger-subscriptions", { headers: admin });
+    await expect(list.json()).resolves.toEqual([]);
+    for (const verb of ["cancel", "abandon"]) {
+      const theirs = await act(verb, id);
+      expect(theirs).toEqual(await act(verb, "no-such-subscription"));
+      expect(theirs.status).toBe(404);
+    }
+    const created = await new RuntimeTokenService(database.runtimeTokenStore).createToken(intruder, "intruder", {
+      allowedActions: [],
+      blockedActions: [],
+      allowedProxies: [],
+      allowedConnections: [],
+      allowedTriggers: ["github.on_repo_event"],
+    });
+    const theirs = await request(reconcile(), created.token);
+    const missing = await request(reconcile(), created.token, "no-such-connection");
+    expect(theirs.status).toBe(404);
+    expect((await theirs.json()).errorCode).toBe((await missing.json()).errorCode);
+    expect((await database.triggerStore.getFlowTrigger(id))?.status).toBe("active");
   });
 
   it("defaults legacy tokens to no Trigger grant and rejects caller-supplied grants and stateful environment tokens", async () => {
