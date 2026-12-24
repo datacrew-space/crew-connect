@@ -125,26 +125,26 @@ helm upgrade --install open-connector ./deploy/helm/open-connector \
 
 ## Configuration
 
-| Value                         | Description                                                      | Default                            |
-| ----------------------------- | ---------------------------------------------------------------- | ---------------------------------- |
-| `replicaCount`                | Number of Deployment replicas                                    | `1`                                |
-| `image.repository`            | OCI image                                                        | `ghcr.io/oomol-lab/open-connector` |
-| `image.tag`                   | Image tag                                                        | `latest`                           |
-| `imageDigest`                 | Pin by digest (overrides `tag`)                                  | `""`                               |
-| `service.type`                | `ClusterIP` / `NodePort` / `LoadBalancer`                        | `ClusterIP`                        |
-| `service.port`                | Service port                                                     | `3000`                             |
-| `ingress.enabled`             | Create an Ingress                                                | `false`                            |
-| `persistence.enabled`         | Create a PVC for `/app/data`                                     | `true`                             |
-| `persistence.size`            | PVC size                                                         | `5Gi`                              |
-| `database.enabled`            | Use PostgreSQL instead of SQLite                                 | `false`                            |
-| `database.migration.enabled`  | Run a `migrate` Job as a Helm hook                               | `true`                             |
-| `autoscaling.enabled`         | HPA                                                              | `false`                            |
-| `networkPolicy.enabled`       | Restrict ingress to in-namespace Pods                            | `false`                            |
-| `podDisruptionBudget.enabled` | PDB                                                              | `false`                            |
-| `updateStrategy.type`         | `Recreate` (safe with the RWO data volume)                       | `Recreate`                         |
-| `secret.existingSecret`       | Use a pre-existing Secret                                        | `""`                               |
-| `secret.encryptionKey`        | 32-byte random key; required (sensitive)                         | `""`                               |
-| `secret.adminToken`           | Bearer token for /api and /docs; required (sensitive)            | `""`                               |
+| Value                         | Description                                           | Default                            |
+| ----------------------------- | ----------------------------------------------------- | ---------------------------------- |
+| `replicaCount`                | Number of Deployment replicas                         | `1`                                |
+| `image.repository`            | OCI image                                             | `ghcr.io/oomol-lab/open-connector` |
+| `image.tag`                   | Image tag                                             | `latest`                           |
+| `imageDigest`                 | Pin by digest (overrides `tag`)                       | `""`                               |
+| `service.type`                | `ClusterIP` / `NodePort` / `LoadBalancer`             | `ClusterIP`                        |
+| `service.port`                | Service port                                          | `3000`                             |
+| `ingress.enabled`             | Create an Ingress                                     | `false`                            |
+| `persistence.enabled`         | Create a PVC for `/app/data`                          | `true`                             |
+| `persistence.size`            | PVC size                                              | `5Gi`                              |
+| `database.enabled`            | Use PostgreSQL instead of SQLite                      | `false`                            |
+| `database.migration.enabled`  | Run a `migrate` Job as a Helm hook                    | `true`                             |
+| `autoscaling.enabled`         | HPA                                                   | `false`                            |
+| `networkPolicy.enabled`       | Restrict ingress to in-namespace Pods                 | `false`                            |
+| `podDisruptionBudget.enabled` | PDB                                                   | `false`                            |
+| `updateStrategy.type`         | `Recreate` (safe with the RWO data volume)            | `Recreate`                         |
+| `secret.existingSecret`       | Use a pre-existing Secret                             | `""`                               |
+| `secret.encryptionKey`        | 32-byte random key; required (sensitive)              | `""`                               |
+| `secret.adminToken`           | Bearer token for /api and /docs; required (sensitive) | `""`                               |
 
 For every key under `config.*` and `secret.*`, see `docs/configuration.md` in the OpenConnector repo.
 

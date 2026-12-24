@@ -10,7 +10,10 @@ interface DevProcess {
 }
 
 // Fail here rather than in the child: `node --watch` keeps running after the server refuses to start.
-assertStartupSecrets(process.env);
+assertStartupSecrets({
+  OOMOL_CONNECT_ADMIN_TOKEN: process.env.OOMOL_CONNECT_ADMIN_TOKEN,
+  OOMOL_CONNECT_ENCRYPTION_KEY: process.env.OOMOL_CONNECT_ENCRYPTION_KEY,
+});
 runChecked(process.execPath, ["scripts/ensure-generated.ts"]);
 
 const apiPort = process.env.PORT ?? "3000";
