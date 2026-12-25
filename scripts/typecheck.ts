@@ -2,7 +2,6 @@
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { measureCompilers, printDiagnostics } from "./ci-diagnostics.ts";
 
 const rootDir = process.cwd();
 const tscBin = join(rootDir, "node_modules/typescript/bin/tsc");
@@ -12,6 +11,10 @@ const projectConfigs: TypecheckProject[] = [
   { name: "scripts", path: "scripts/tsconfig.json" },
   { name: "examples", path: "examples/tsconfig.json" },
 ];
+// The compiler is a Go program, which by default does not know how much memory a CI job may use. The src project
+// then grows to the job's 4 GiB limit and is sometimes killed there. This soft limit makes it collect garbage in time:
+// the measured peak fell from about 3900 MiB to 3600 MiB, with no change in duration.
+const compilerMemoryLimit = "3000MiB";
 
 interface TypecheckProject {
   name: string;
@@ -28,19 +31,12 @@ interface TypecheckResult {
 await mkdir(buildInfoDir, { recursive: true });
 
 const projects = selectProjects(process.argv.slice(2));
-// One compiler at a time: the CI runner is shared, and running all three together adds their peak memory together.
+// One compiler at a time, so that their memory use does not add up within the CI job's limit.
 const results: TypecheckResult[] = [];
-if (process.env.CI) {
-  printDiagnostics("typecheck start");
-}
 for (const project of projects) {
   results.push(await typecheckProject(project));
 }
 const failedResults = results.filter((result) => result.exitCode !== 0);
-if (process.env.CI) {
-  printDiagnostics("typecheck end");
-  await measureCompilers();
-}
 
 for (const result of failedResults.length > 0 ? results : results.filter((result) => result.output)) {
   if (result.output) {
@@ -87,6 +83,7 @@ function typecheckProject(project: TypecheckProject): Promise<TypecheckResult> {
       ],
       {
         cwd: rootDir,
+        env: { GOMEMLIMIT: compilerMemoryLimit, ...process.env },
         stdio: ["ignore", "pipe", "pipe"],
       },
     );

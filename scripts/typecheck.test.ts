@@ -17,15 +17,18 @@ interface ScriptRun {
 }
 
 /** Run the real type check script against a stand-in compiler, so no real project is compiled. */
-async function typecheckWith(compiler: string): Promise<ScriptRun> {
+async function typecheckWith(compiler: string, env: NodeJS.ProcessEnv = {}): Promise<ScriptRun> {
   const directory = await mkdtemp(join(tmpdir(), "connect-typecheck-"));
   directories.push(directory);
   const bin = join(directory, "node_modules/typescript/bin");
   await mkdir(bin, { recursive: true });
   await writeFile(join(bin, "tsc"), compiler);
   return new Promise((done) => {
-    execFile(process.execPath, [resolve("scripts/typecheck.ts")], { cwd: directory }, (error, _stdout, stderr) =>
-      done({ code: typeof error?.code === "number" ? error.code : 0, stderr }),
+    execFile(
+      process.execPath,
+      [resolve("scripts/typecheck.ts")],
+      { cwd: directory, env: { ...process.env, GOMEMLIMIT: undefined, ...env } },
+      (error, _stdout, stderr) => done({ code: typeof error?.code === "number" ? error.code : 0, stderr }),
     );
   });
 }
@@ -43,6 +46,13 @@ it("names a killed compiler with its project and signal, and fails the run", asy
   expect(run.stderr).toContain(`[scripts] compiler ${ending}`);
   expect(run.stderr).toContain("checked src/tsconfig.json");
   expect(run.stderr).toContain("checked examples/tsconfig.json");
+});
+
+it("gives each compiler a memory limit, and keeps one that the caller set", async () => {
+  const compiler = "console.log(`limit ${process.env.GOMEMLIMIT}`); process.exitCode = 2;";
+
+  expect((await typecheckWith(compiler)).stderr).toContain("limit 3000MiB");
+  expect((await typecheckWith(compiler, { GOMEMLIMIT: "5GiB" })).stderr).toContain("limit 5GiB");
 });
 
 it("reports every failing project's errors, in project order", async () => {
