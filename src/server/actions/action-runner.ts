@@ -20,9 +20,10 @@ import type { IRunLogStore, RunLog, RunLogCaller, RunLogListInput, RunLogPage } 
 
 import { ConnectionError } from "../../connection-error.ts";
 import { optionalRecord } from "../../core/cast.ts";
-import { ExecutionError, ExecutionPolicyError } from "../../core/execution-error.ts";
+import { connectionExecutionError, ExecutionError, ExecutionPolicyError } from "../../core/execution-error.ts";
 import { executeAction as executeProviderAction } from "../../core/execution.ts";
 import { withRuntimeExecution } from "../../core/runtime-execution.ts";
+import { withTokenRenewal } from "../../core/token-renewal.ts";
 import { resolveExecutionTarget } from "../../execution-target.ts";
 import {
   ProviderDispatchRequestError,
@@ -157,34 +158,42 @@ export class ActionRunner {
             const definition = await this.options.catalog.getAction(action.id);
             if (!definition) throw new ExecutionError("unknown_action", `Unknown action: ${action.id}`, "not_found");
             input.signal?.throwIfAborted();
-            return executeProviderAction(
-              definition,
-              saasReference
-                ? async (actionInput) => {
-                    if (!this.options.saas)
-                      throw new SaasError("oauth_source_unavailable", "SaaS execution is unavailable.", 503);
-                    const remote = await this.options.saas.executeAction(
-                      saasReference,
-                      action.service,
-                      action.id,
-                      actionInput,
-                      input.signal,
-                    );
-                    remoteExecutionId = remote.executionId;
-                    return { ok: true, output: remote.output };
-                  }
-                : resolvedConnection.kind === "marketplace"
-                  ? (actionInput) => this.options.marketplace!.execute(action.id, actionInput, input.signal)
-                  : executor,
-              input.input,
-              this.createExecutionContext(
-                resolvedConnection.kind === "local" ? resolvedConnection.getCredential : async () => undefined,
-                input.signal,
+            const renewal = resolvedConnection.kind === "local" ? resolvedConnection.renewal : undefined;
+            return withTokenRenewal(renewal, () =>
+              executeProviderAction(
+                definition,
+                saasReference
+                  ? async (actionInput) => {
+                      if (!this.options.saas)
+                        throw new SaasError("oauth_source_unavailable", "SaaS execution is unavailable.", 503);
+                      const remote = await this.options.saas.executeAction(
+                        saasReference,
+                        action.service,
+                        action.id,
+                        actionInput,
+                        input.signal,
+                      );
+                      remoteExecutionId = remote.executionId;
+                      return { ok: true, output: remote.output };
+                    }
+                  : resolvedConnection.kind === "marketplace"
+                    ? (actionInput) => this.options.marketplace!.execute(action.id, actionInput, input.signal)
+                    : executor,
+                input.input,
+                this.createExecutionContext(
+                  resolvedConnection.kind === "local" ? resolvedConnection.getCredential : async () => undefined,
+                  input.signal,
+                ),
               ),
             );
           },
           this.options.providerHttpDispatch,
         );
+        const renewal = connection.kind === "local" ? connection.renewal : undefined;
+        if (renewal) {
+          result = renewal.explain(result);
+          if (!result.ok && renewal.failure) failureKind = connectionExecutionError(renewal.failure).kind;
+        }
         if (input.signal?.aborted) {
           result = cancelledExecutionResult();
         }

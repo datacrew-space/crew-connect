@@ -8,6 +8,7 @@ import type {
   SaasConnectionReference,
 } from "./connection-store.ts";
 import type { ProviderHttpDispatchOptions } from "./core/provider-http-dispatch.ts";
+import type { RejectedTokenRenewer } from "./core/token-renewal.ts";
 import type {
   ApiKeyAuthDefinition,
   AuthType,
@@ -28,6 +29,7 @@ import type { IProviderLoader } from "./providers/provider-loader.ts";
 import { ConnectionError } from "./connection-error.ts";
 import { normalizeCredentialValues } from "./core/credential-fields.ts";
 import { apiKeyCredentialFields } from "./core/provider-setup.ts";
+import { googleOAuthTokenUrl } from "./core/token-renewal.ts";
 import { CredentialResolver, isOAuthCredentialExpired } from "./credential-resolver.ts";
 import {
   providerFetch,
@@ -112,6 +114,8 @@ interface LocalResolvedConnection {
   source: "local";
   summary?: ConnectionSummary;
   credential?: ResolvedCredential;
+  /** Set when a refused but unexpired access token can be refreshed. */
+  renewToken?: RejectedTokenRenewer;
 }
 
 interface MarketplaceResolvedConnection {
@@ -169,7 +173,12 @@ export class ConnectionService {
     this.oauthCredentials = input.oauthCredentials;
     this.providerLoader = input.providerLoader;
     this.store = input.store;
-    this.credentials = new CredentialResolver(input);
+    this.credentials = new CredentialResolver({
+      store: input.store,
+      oauthCredentials: input.oauthCredentials,
+      providerHttpDispatch: input.providerHttpDispatch,
+      isGoogleOAuth: (service) => this.isGoogleOAuth(service),
+    });
     this.logger = input.logger;
     this.marketplace = input.marketplace;
   }
@@ -302,10 +311,18 @@ export class ConnectionService {
         ? this.createNoAuthConnectionSummary(provider, name)
         : undefined;
 
+    // Only Google's refusal of an unexpired token is answered with a refresh.
+    let renewToken: RejectedTokenRenewer | undefined;
+    if (stored && credential?.authType === "oauth2" && credential.refreshToken && this.isGoogleOAuth(service)) {
+      const spent = credential;
+      renewToken = () => this.credentials.renewRejected(stored, spent);
+    }
+
     return {
       source: "local",
       summary,
       credential,
+      renewToken,
     };
   }
 
@@ -747,6 +764,12 @@ export class ConnectionService {
   /** Rejects provider setup when none of its catalog actions can execute in this runtime. */
   assertProviderAvailable(service: string): void {
     this.getAvailableProvider(service);
+  }
+
+  private isGoogleOAuth(service: string): boolean {
+    return this.getProvider(service).auth.some(
+      (auth) => auth.type === "oauth2" && auth.tokenUrl === googleOAuthTokenUrl,
+    );
   }
 
   private getProvider(service: string): RuntimeProviderDefinition {

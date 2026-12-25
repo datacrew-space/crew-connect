@@ -5,12 +5,11 @@ import type { OAuthClientConfigService } from "./oauth-client-config-service.ts"
 import type { OAuthTokenErrorFactory, OAuthTokenResult } from "./oauth-token.ts";
 
 import { ConnectionError } from "../connection-error.ts";
+import { googleOAuthTokenUrl } from "../core/token-renewal.ts";
 import { optionalRecord, optionalString, stringRecord } from "../core/cast.ts";
 import { providerFetch } from "../providers/provider-runtime.ts";
 import { readOAuthClientConfigMetadata } from "./oauth-client-config-service.ts";
 import { expiresAtFromLifetime, requestRefreshToken, requestTokenRevocation } from "./oauth-token.ts";
-
-const googleTokenUrl = "https://oauth2.googleapis.com/token";
 
 type OAuthCredential = Extract<ResolvedCredential, { authType: "oauth2" }>;
 
@@ -97,7 +96,7 @@ export class OAuthCredentialRefreshService implements IOAuthCredentialRefresher 
         : refreshed.metadata.expires_in;
 
     // Google names what is still granted on a refresh; when it names nothing, the recorded grant stands.
-    const reportsGrant = auth.tokenUrl === googleTokenUrl;
+    const reportsGrant = auth.tokenUrl === googleOAuthTokenUrl;
     const scope = optionalString(refreshed.metadata.scope);
 
     return {

@@ -1,8 +1,10 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { GuardedHttpDispatcher } from "./provider-http-dispatch.ts";
 import type { ProviderNetworkPolicy } from "./provider-network-policy.ts";
 
 import { withProviderNetworkPolicy } from "./provider-network-policy.ts";
 import { assertPublicHttpUrl, classifyIpAddress, isEgressTrustedHost, isIpAddress, isIpv4Address } from "./request.ts";
+import { currentTokenRenewal } from "./token-renewal.ts";
 
 /**
  * Single resolved address returned by a DNS lookup, mirroring the shape of
@@ -219,7 +221,7 @@ export function createGuardedFetch(options: GuardedFetchOptions = {}): typeof fe
     const transport = baseFetch ?? globalThis.fetch;
     const requestId = dispatchAttempt ? crypto.randomUUID() : "";
     let redirectHop = 0;
-    const fetchTransport = async (
+    const attemptTransport = async (
       transportInput: RequestInfo | URL,
       transportInit?: RequestInit,
     ): Promise<Response> => {
@@ -246,6 +248,19 @@ export function createGuardedFetch(options: GuardedFetchOptions = {}): typeof fe
             },
           )
         : send();
+    };
+    // Outside the dispatch admission, so a token refresh never waits while a slot is held.
+    const fetchTransport = (transportInput: RequestInfo | URL, transportInit?: RequestInit): Promise<Response> => {
+      const renewal = currentTokenRenewal();
+      if (!renewal) return attemptTransport(transportInput, transportInit);
+      const transportRequest = transportInput instanceof Request ? transportInput : undefined;
+      const sentBody = transportInit?.body ?? transportRequest?.body;
+      return renewal.send(
+        url,
+        transportInit?.headers ?? transportRequest?.headers,
+        !sentBody || isReplayableBody(sentBody),
+        (headers) => attemptTransport(transportInput, headers ? { ...transportInit, headers } : transportInit),
+      );
     };
     const allowPrivateNetwork =
       typeof options.allowPrivateNetwork === "function"

@@ -148,6 +148,7 @@ This project is a fork of oomol-lab/open-connector v1.9.4. These upstream files 
 - `src/server/actions/run-log-summary.ts`
 - `src/server/actions/run-log-summary.test.ts`
 - `src/core/provider-definition.ts`
+- `src/core/guarded-fetch.ts`
 - `src/core/types.ts`
 - `src/providers/gmail/actions.ts`
 - `src/providers/google-revocation.test.ts`
