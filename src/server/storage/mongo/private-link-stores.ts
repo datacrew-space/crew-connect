@@ -31,6 +31,12 @@ export class MongoSlackPersonStore implements ISlackPersonStore {
     if (!person) throw new Error("The Slack person was removed while its owner was being read.");
     return person.owner as OwnerId;
   }
+
+  async findOwner(workspaceId: string, userId: string): Promise<OwnerId | undefined> {
+    const pair = { workspace_id: text(workspaceId), user_id: text(userId) };
+    const person = await this.mongo.collections.slackPeople.findOne(pair);
+    return person?.owner as OwnerId | undefined;
+  }
 }
 
 export class MongoSpentLinkStore implements ISpentLinkStore {

@@ -197,12 +197,44 @@ const tokenOf = (link: CreatedLink): string => new URL(link.url).searchParams.ge
 
 const open = (app: ConnectApp["app"], token: string) => app.request(`/oauth/link?token=${encodeURIComponent(token)}`);
 
-function confirm(app: ConnectApp["app"], token: string, headers: Record<string, string> = {}) {
+/** What a browser holds once it may agree to a link: its cookie and the form it would post. */
+interface Agreement {
+  cookie: string;
+  fields: Record<string, string>;
+}
+
+/** The hidden values of a page's form. Every one of them is made of characters HTML leaves alone. */
+function formFields(page: string): Record<string, string> {
+  const inputs = page.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g);
+  return Object.fromEntries([...inputs].map((input) => [input[1]!, input[2]!]));
+}
+
+async function agree(app: ConnectApp["app"], token: string): Promise<Agreement> {
+  const response = await open(app, token);
+  expect(response.status).toBe(200);
+  return { cookie: response.headers.get("set-cookie")!.split(";")[0]!, fields: formFields(await response.text()) };
+}
+
+function post(app: ConnectApp["app"], agreement: Agreement, headers: Record<string, string> = {}) {
   return app.request("/oauth/link", {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
-    body: new URLSearchParams({ token }).toString(),
+    headers: { "content-type": "application/x-www-form-urlencoded", cookie: agreement.cookie, ...headers },
+    body: new URLSearchParams(agreement.fields).toString(),
   });
+}
+
+/** A post from someone who only has the link and never loaded the page. */
+function confirm(app: ConnectApp["app"], token: string, headers: Record<string, string> = {}) {
+  return post(app, { cookie: "", fields: { token } }, headers);
+}
+
+/** Where a page moves the browser on to. */
+async function movesTo(response: Response): Promise<URL> {
+  expect(response.status).toBe(200);
+  expect(response.headers.get("location")).toBeNull();
+  expect(response.headers.get("content-security-policy")).toContain("form-action 'self';");
+  const target = /<meta http-equiv="refresh" content="0;url=([^"]+)">/.exec(await response.text())![1]!;
+  return new URL(target.replaceAll("&amp;", "&"));
 }
 
 interface SignIn {
@@ -214,10 +246,9 @@ interface SignIn {
 }
 
 async function startSignIn(app: ConnectApp["app"], token: string): Promise<SignIn> {
-  const response = await confirm(app, token);
-  expect(response.status).toBe(303);
-  const authorizationUrl = new URL(response.headers.get("location")!);
-  const setCookie = response.headers.get("set-cookie")!;
+  const response = await post(app, await agree(app, token));
+  const setCookie = response.headers.getSetCookie().find((cookie) => cookie.includes("oo_link_"))!;
+  const authorizationUrl = await movesTo(response);
   return {
     state: authorizationUrl.searchParams.get("state")!,
     cookie: setCookie.split(";")[0]!,
@@ -283,11 +314,11 @@ describe.each(backends)("private account links on %s", (backend) => {
   it("starts one sign-in for two simultaneous confirms on two servers", async () => {
     const { app, database } = await setUp(backend);
     const other = await createApp(database);
-    const token = tokenOf(await createLink(app));
+    const agreement = await agree(app, tokenOf(await createLink(app)));
 
-    const responses = await Promise.all([confirm(app, token), confirm(other, token)]);
+    const responses = await Promise.all([post(app, agreement), post(other, agreement)]);
 
-    expect(responses.map((response) => response.status).sort()).toEqual([303, 410]);
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 410]);
   });
 });
 
@@ -298,16 +329,17 @@ describe.each(backends)("the private link flow on %s", (backend) => {
 
     for (let attempt = 0; attempt < 3; attempt++) expect((await open(app, token)).status).toBe(200);
 
-    expect((await confirm(app, token)).status).toBe(303);
+    await startSignIn(app, token);
   });
 
   it("refuses a used link, to look at and to confirm", async () => {
     const { app } = await setUp(backend);
     const token = tokenOf(await createLink(app));
+    const agreement = await agree(app, token);
     await startSignIn(app, token);
 
     await expectRefused(await open(app, token));
-    await expectRefused(await confirm(app, token));
+    await expectRefused(await post(app, agreement));
   });
 
   it("refuses an expired link", async () => {
@@ -316,10 +348,12 @@ describe.each(backends)("the private link flow on %s", (backend) => {
     expect(Date.parse(link.expiresAt) - Date.now()).toBeGreaterThan(14 * 60_000);
     expect(Date.parse(link.expiresAt) - Date.now()).toBeLessThanOrEqual(15 * 60_000);
 
+    const agreement = await agree(app, tokenOf(link));
+
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 15 * 60_000 + 1_000 });
 
     await expectRefused(await open(app, tokenOf(link)));
-    await expectRefused(await confirm(app, tokenOf(link)));
+    await expectRefused(await post(app, agreement));
   });
 
   it("refuses an altered, foreign-signed, other-kind, other-version or missing link", async () => {
@@ -345,18 +379,19 @@ describe.each(backends)("the private link flow on %s", (backend) => {
       await resign([kind, version, id, expiry, payload], "another-key"),
       // Properly signed, so only the named field is wrong.
       await resign(["login", version, id, expiry, payload]),
-      await resign([kind, "v2", id, expiry, payload]),
+      await resign([kind, "1", id, expiry, payload]),
       await resign([kind, version, id, "soon", payload]),
       "",
       "not-a-link",
     ];
     expect(await resign([kind, version, id, expiry, payload])).toBe(token);
+    const agreement = await agree(app, token);
 
     for (const altered of forged) {
       await expectRefused(await open(app, altered));
-      await expectRefused(await confirm(app, altered));
+      await expectRefused(await post(app, { ...agreement, fields: { ...agreement.fields, token: altered } }));
     }
-    expect((await confirm(app, token)).status).toBe(303);
+    await startSignIn(app, token);
   });
 
   it.each([
@@ -420,10 +455,56 @@ describe("the private link page and request", () => {
     expect(policy).toContain("default-src 'none'");
     expect(policy).toContain("frame-ancestors 'none'");
     expect(policy).toContain("base-uri 'none'");
-    // Browsers apply form-action to the redirect that follows the form, so the provider has to be listed.
-    expect(policy).toContain("form-action 'self' https://github.com");
+    expect(policy).toContain("form-action 'self';");
+    expect(policy).not.toContain("github.com");
     expect(policy).toMatch(/style-src 'sha256-[A-Za-z0-9+/=]+'/);
     expect(policy).not.toContain("unsafe");
+  });
+
+  it("names the connection and says an account already on it will be replaced", async () => {
+    const { app } = await setUp();
+
+    const page = await (await open(app, tokenOf(await createLink(app, { connectionName: "work" })))).text();
+
+    expect(page).toContain("<code>work</code>");
+    expect(page).toContain("An account already connected under this name will be replaced.");
+  });
+
+  it("refuses a confirm without the value of the browser that loaded the page, and leaves the link unused", async () => {
+    const { app } = await setUp();
+    const token = tokenOf(await createLink(app));
+    const mine = await agree(app, token);
+    const theirs = await agree(app, token);
+
+    // Another site can submit the link, but has neither the cookie nor the form value.
+    await expectRefused(await confirm(app, token));
+    await expectRefused(await post(app, { cookie: "", fields: mine.fields }));
+    await expectRefused(await post(app, { cookie: mine.cookie, fields: { token } }));
+    await expectRefused(await post(app, { cookie: theirs.cookie, fields: mine.fields }));
+
+    expect((await post(app, mine)).status).toBe(200);
+  });
+
+  it("lets two links be open in one browser at once", async () => {
+    const { app } = await setUp();
+    const first = await agree(app, tokenOf(await createLink(app)));
+    const second = await agree(app, tokenOf(await createLink(app, { userId: bob })));
+    const cookie = `${first.cookie}; ${second.cookie}`;
+
+    expect((await post(app, { cookie, fields: first.fields })).status).toBe(200);
+    expect((await post(app, { cookie, fields: second.fields })).status).toBe(200);
+  });
+
+  it("keeps the browser's value when the same link is opened twice", async () => {
+    const { app } = await setUp();
+    const token = tokenOf(await createLink(app));
+    const first = await agree(app, token);
+
+    const again = await app.request(`/oauth/link?token=${encodeURIComponent(token)}`, {
+      headers: { cookie: first.cookie },
+    });
+
+    expect(formFields(await again.text())).toEqual(first.fields);
   });
 
   it("asks the provider for exactly the named scopes", async () => {
@@ -482,6 +563,8 @@ describe("the private link page and request", () => {
     ["a lower-case user id", { userId: "u0alice" }],
     ["an empty display name", { displayName: " " }],
     ["a display name with a line break", { displayName: "a\nb" }],
+    ["a display name with a text-direction override", { displayName: "Alice \u202E example" }],
+    ["a display name with a direction mark", { displayName: "Alice\u200F" }],
     ["a bad connection name", { connectionName: "a b" }],
     ["an unknown service", { service: "nowhere" }],
   ])("refuses to make a link with %s", async (_name, change) => {
@@ -508,11 +591,13 @@ describe("the private link page and request", () => {
     const { app } = await setUp();
     const token = tokenOf(await createLink(app));
 
+    const agreement = await agree(app, token);
+
     for (const site of ["cross-site", "same-site"]) {
-      await expectRefused(await confirm(app, token, { "sec-fetch-site": site }));
+      await expectRefused(await post(app, agreement, { "sec-fetch-site": site }));
     }
     await expectRefused(await confirm(app, "", { "sec-fetch-site": "same-origin" }));
-    expect((await confirm(app, token, { "sec-fetch-site": "same-origin" })).status).toBe(303);
+    expect((await post(app, agreement, { "sec-fetch-site": "same-origin" })).status).toBe(200);
   });
 
   it("reads no more than a link's worth of an anonymous post", async () => {
@@ -527,11 +612,12 @@ describe("the private link page and request", () => {
     const create = vi
       .spyOn(database.connectionRequestStore, "create")
       .mockRejectedValueOnce(new Error("The database is gone."));
+    const agreement = await agree(app, token);
 
-    expect((await confirm(app, token)).status).toBe(500);
+    expect((await post(app, agreement)).status).toBe(500);
     create.mockRestore();
 
-    await expectRefused(await confirm(app, token));
+    await expectRefused(await post(app, agreement));
   });
 
   it("sets a browser cookie that is HttpOnly, SameSite=Lax and, on HTTPS, Secure", async () => {
@@ -546,12 +632,30 @@ describe("the private link page and request", () => {
     for (const signIn of [localSignIn, hostedSignIn]) {
       expect(signIn.setCookie).toContain("HttpOnly");
       expect(signIn.setCookie).toContain("SameSite=Lax");
-      expect(signIn.setCookie).toContain("Path=/oauth/callback");
       expect(signIn.setCookie).toContain("Max-Age=600");
+      expect(signIn.setCookie).not.toContain("Domain=");
     }
+    expect(localSignIn.cookie.startsWith("oo_link_")).toBe(true);
+    expect(localSignIn.setCookie).toContain("Path=/oauth/callback");
     expect(localSignIn.setCookie).not.toContain("Secure");
+    expect(hostedSignIn.cookie.startsWith("__Host-oo_link_")).toBe(true);
+    expect(hostedSignIn.setCookie).toContain("Path=/;");
     expect(hostedSignIn.setCookie).toContain("Secure");
     expect(link.url.startsWith(`${publicOrigin}/oauth/link?`)).toBe(true);
+  });
+
+  it("never accepts a cookie without the __Host- prefix on HTTPS", async () => {
+    const publicOrigin = "https://connect.example.com";
+    const { app } = await setUp("SQLite", { publicOrigin, configuredOrigin: publicOrigin });
+    const token = tokenOf(await createLink(app));
+    const agreement = await agree(app, token);
+    expect(agreement.cookie.startsWith("__Host-")).toBe(true);
+    const unprefixed = (cookie: string): string => cookie.slice("__Host-".length);
+
+    await expectRefused(await post(app, { ...agreement, cookie: unprefixed(agreement.cookie) }));
+    const signIn = await startSignIn(app, token);
+    await expectRefused(await callback(app, { state: signIn.state, code: "planted" }, unprefixed(signIn.cookie)));
+    expect((await callback(app, { state: signIn.state, code: "own" }, signIn.cookie)).status).toBe(200);
   });
 
   it("takes the public origin from configuration, not from the request", async () => {
@@ -599,6 +703,22 @@ describe("the private link page and request", () => {
     expect(await response.text()).toContain("redirect");
   });
 
+  it.each(["SQLite", "PostgreSQL", "MongoDB"] as const)(
+    "refuses a link made before a data reset on %s, and opening it creates no person",
+    async (backend) => {
+      const { app, database } = await setUp(backend);
+      const token = tokenOf(await createLink(app));
+      const agreement = await agree(app, token);
+      await (database as RuntimeDatabase & { resetRuntimeData(): void | Promise<void> }).resetRuntimeData();
+      await admin(app, "PUT", "/api/oauth/configs/github", { clientId: "client", clientSecret: "client-secret" });
+
+      await expectRefused(await open(app, token));
+      await expectRefused(await post(app, agreement));
+
+      expect(await database.slackPersonStore.findOwner(workspaceId, alice)).toBeUndefined();
+    },
+  );
+
   it("finishes an administrator-started sign-in without any cookie", async () => {
     const { app } = await setUp();
     const started = await admin(
@@ -624,17 +744,18 @@ describe("the private link page and request", () => {
     const logger: RuntimeLogger = { info: record, warn: record, error: record };
     const { app } = await setUp("SQLite", { logger });
     const token = tokenOf(await createLink(app));
-    await open(app, token);
+    const agreement = await agree(app, token);
     const signIn = await startSignIn(app, token);
     await callback(app, { state: signIn.state, code: "secret-code" });
     await callback(app, { state: signIn.state, error: "access_denied" });
     await callback(app, { state: signIn.state, code: "secret-code" }, signIn.cookie);
-    await confirm(app, token);
+    await post(app, agreement);
 
     const log = lines.join("\n");
 
     expect(log).toContain("private link");
     for (const secret of [token, signIn.state, signIn.cookie.split("=")[1]!, "secret-code", "Alice"]) {
+      expect(log).not.toContain(agreement.cookie.split("=")[1]!);
       expect(log).not.toContain(secret);
     }
   });

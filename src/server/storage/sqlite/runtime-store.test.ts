@@ -12,7 +12,7 @@ import { AesGcmSecretCodec } from "../../secrets/secret-codec.ts";
 import { connectionRequestStoreTests } from "../connection-request-store.cases.ts";
 import { createDirectoryMigrationSource, defaultMigrationSource } from "../migration-source.ts";
 import { ownerSeparationTests } from "../owner-separation.cases.ts";
-import { privateLinkStoreTests } from "../private-link-store.cases.ts";
+import { privateLinkResetTests, privateLinkStoreTests } from "../private-link-store.cases.ts";
 import { runtimeDatabaseTests } from "../runtime-database.cases.ts";
 import { RuntimeTokenService } from "../runtime-token-service.ts";
 import { saasProjectStoreTests, saasMaintenanceTests } from "../saas-project-store.cases.ts";
@@ -1202,6 +1202,7 @@ describe("SQLite connection requests", () => {
   connectionRequestStoreTests(() => database);
   ownerSeparationTests(() => database, 3);
   privateLinkStoreTests(() => database);
+  privateLinkResetTests(() => database);
   triggerStoreTests(() => database);
   saasProjectStoreTests(() => database);
 });

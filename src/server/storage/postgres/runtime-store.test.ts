@@ -12,7 +12,7 @@ import { connectionRequestStoreTests } from "../connection-request-store.cases.t
 import { defaultMigrationSource } from "../migration-source.ts";
 import { createNodeRuntimeDatabase, migratePostgresRuntimeDatabase } from "../node-runtime-database.ts";
 import { ownerSeparationTests } from "../owner-separation.cases.ts";
-import { privateLinkStoreTests } from "../private-link-store.cases.ts";
+import { privateLinkResetTests, privateLinkStoreTests } from "../private-link-store.cases.ts";
 import { runtimeDatabaseTests } from "../runtime-database.cases.ts";
 import { RuntimeTokenService } from "../runtime-token-service.ts";
 import { saasProjectStoreTests, saasMaintenanceTests } from "../saas-project-store.cases.ts";
@@ -323,6 +323,7 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
   connectionRequestStoreTests(() => database);
   ownerSeparationTests(() => database, 5);
   privateLinkStoreTests(() => database);
+  privateLinkResetTests(() => database);
   runtimeDatabaseTests((options) => PostgresRuntimeDatabase.open(testServer.url, options));
   triggerStoreTests(() => database);
 

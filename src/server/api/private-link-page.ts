@@ -34,13 +34,33 @@ export function renderPrivateLinkPage(
     <p>This link was made for <strong><bdi>${escapeHtml(view.displayName)}</bdi></strong> in Slack workspace <code>${escapeHtml(view.workspaceId)}</code>. If that is not you, close this page.</p>
     <p>${provider} will be asked for:</p>
     <ul>${scopes}</ul>
+    <p>It is saved as the connection <code>${escapeHtml(view.connectionName)}</code>. An account already connected under this name will be replaced.</p>
   </div>
   <form class="actions" method="post" action="${escapeHtml(action)}">
     <input type="hidden" name="token" value="${escapeHtml(token)}">
+    <input type="hidden" name="browser" value="${escapeHtml(view.browser)}">
     <button class="button" type="submit">Continue to ${provider}</button>
   </form>`,
-    // Browsers apply form-action to the redirect that answers the form too.
-    `'self' ${view.authorizationOrigin}`,
+    "'self'",
+  );
+}
+
+/**
+ * The answer to a form that leads to another site. Browsers apply `form-action` to every redirect that answers a
+ * form, and a sign-in may redirect to addresses no policy can list, so the page moves on by itself instead.
+ */
+export function renderMoveOnPage(context: Context, url: string): Promise<Response> {
+  const target = escapeHtml(url);
+  return respond(
+    context,
+    200,
+    "Continue to sign in",
+    `<div class="header">
+    <h1>Continue to sign in</h1>
+  </div>
+  <div class="actions"><a class="button" href="${target}">Continue</a></div>`,
+    "'self'",
+    `<meta http-equiv="refresh" content="0;url=${target}">`,
   );
 }
 
@@ -64,6 +84,7 @@ async function respond(
   title: string,
   body: string,
   formAction: string,
+  head = "",
 ): Promise<Response> {
   stylesHash ??= hashStyles();
   context.header(
@@ -78,6 +99,7 @@ async function respond(
 <html lang="en">
 <head>
 <meta charset="utf-8">
+${head}
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title}</title>
 <style>${styles}</style>

@@ -1,13 +1,13 @@
 // Added for crew-connect. See NOTICE.md.
 import type { RuntimeLogger } from "../../core/types.ts";
 import type { OAuthFlowService } from "../../oauth/oauth-flow-service.ts";
-import type { PrivateLinkService } from "../../oauth/private-link-service.ts";
+import type { LinkCookie, PrivateLinkService } from "../../oauth/private-link-service.ts";
 import type { Context } from "hono";
 
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { ConnectionError } from "../../connection-error.ts";
 import { requiredRawString, requiredStringArray } from "../../core/cast.ts";
 import { OAuthClientConfigError } from "../../oauth/oauth-client-config-service.ts";
@@ -16,13 +16,18 @@ import { PrivateLinkError } from "../../oauth/private-link-service.ts";
 import { ProviderDispatchRequestError } from "../../providers/provider-runtime.ts";
 import { HttpRequestError, jsonError, readJsonBody } from "./http-utils.ts";
 import { renderOAuthCompletionPage } from "./oauth-completion-page.ts";
-import { renderPrivateLinkPage, renderPrivateLinkRefusal } from "./private-link-page.ts";
+import { renderMoveOnPage, renderPrivateLinkPage, renderPrivateLinkRefusal } from "./private-link-page.ts";
 
 /** More than any link, so an anonymous caller cannot make the server read more. */
 const maxFormBytes = 16_384;
 
 /** Matches how long the pending sign-in lives. */
 const cookieMaxAgeSeconds = 600;
+
+/** Matches how long a link lives. */
+const pageCookieMaxAgeSeconds = 900;
+
+const browserSecretPattern = /^[A-Za-z0-9_-]{43}$/;
 
 export interface PrivateLinkRoutesOptions {
   privateLinks: PrivateLinkService;
@@ -60,7 +65,13 @@ export function createPrivateLinkRoutes({ privateLinks, logger }: PrivateLinkRou
   app.get("/oauth/link", async (context) => {
     const token = context.req.query("token") ?? "";
     try {
-      const view = await privateLinks.view(token);
+      const cookie = await privateLinks.pageCookie(token);
+      // Kept when present, so a second tab of the same link does not end the first one.
+      const held = readCookie(context, cookie);
+      const browserSecret =
+        held !== undefined && browserSecretPattern.test(held) ? held : randomBytes(32).toString("base64url");
+      const view = await privateLinks.view(token, browserSecret);
+      writeCookie(context, cookie, browserSecret, pageCookieMaxAgeSeconds);
       // Relative, so the form stays on the origin and mount path the page was served from.
       return await renderPrivateLinkPage(context, view, "link", token);
     } catch (error) {
@@ -79,17 +90,17 @@ export function createPrivateLinkRoutes({ privateLinks, logger }: PrivateLinkRou
       return renderPrivateLinkRefusal(context, 403);
     }
     try {
-      const token = new URLSearchParams(await context.req.text()).get("token") ?? "";
-      const signIn = await privateLinks.confirm(token);
-      setCookie(context, cookieName(signIn.state), signIn.browserSecret, {
-        httpOnly: true,
-        // Lax, not Strict: the provider's return is a top-level GET from another site.
-        sameSite: "Lax",
-        secure: signIn.secure,
-        path: signIn.cookiePath,
-        maxAge: cookieMaxAgeSeconds,
+      const form = new URLSearchParams(await context.req.text());
+      const token = form.get("token") ?? "";
+      const pageCookie = await privateLinks.pageCookie(token);
+      const signIn = await privateLinks.confirm(token, {
+        value: form.get("browser") ?? "",
+        secret: readCookie(context, pageCookie),
       });
-      return context.redirect(signIn.authorizationUrl, 303);
+      removeCookie(context, pageCookie);
+      const callbackCookie = { name: cookieName(signIn.state), secure: signIn.secure, path: signIn.cookiePath };
+      writeCookie(context, callbackCookie, signIn.browserSecret, cookieMaxAgeSeconds);
+      return await renderMoveOnPage(context, signIn.authorizationUrl);
     } catch (error) {
       return refuseLink(context, error, logger);
     }
@@ -114,14 +125,13 @@ export async function completeLinkCallback(
   state: string,
   { privateLinks, oauthFlow, logger, oauthCloseDelaySeconds }: LinkCallbackOptions,
 ): Promise<Response> {
-  const name = cookieName(state);
-  const browserSecret = getCookie(context, name);
   const code = context.req.query("code");
   const providerError = context.req.query("error");
   try {
-    const cookie = privateLinks.callbackCookie();
+    const cookie = { name: cookieName(state), ...privateLinks.callbackCookie() };
+    const browserSecret = readCookie(context, cookie);
     // The sign-in ends here for the browser that holds the cookie, so the cookie has no further use.
-    if (browserSecret !== undefined) deleteCookie(context, name, { path: cookie.path, secure: cookie.secure });
+    if (browserSecret !== undefined) removeCookie(context, cookie);
     if (providerError !== undefined || !code) {
       await oauthFlow.rejectAuthorization(state, providerError === "access_denied", browserSecret);
       logger?.warn({ errorCode: "oauth_provider_error" }, "private link sign-in refused");
@@ -141,6 +151,29 @@ export async function completeLinkCallback(
   } catch (error) {
     return refuseLink(context, error, logger);
   }
+}
+
+/**
+ * On HTTPS the `__Host-` prefix keeps a neighbouring subdomain from planting a cookie, and the name without it
+ * is never read. A browser accepts the prefix only with Secure and `Path=/`.
+ */
+function hostCookie(cookie: LinkCookie): LinkCookie {
+  return cookie.secure ? { name: `__Host-${cookie.name}`, secure: true, path: "/" } : cookie;
+}
+
+function readCookie(context: Context, cookie: LinkCookie): string | undefined {
+  return getCookie(context, hostCookie(cookie).name);
+}
+
+function writeCookie(context: Context, cookie: LinkCookie, value: string, maxAge: number): void {
+  const { name, secure, path } = hostCookie(cookie);
+  // Lax, not Strict: the return from a sign-in is a top-level GET from another site.
+  setCookie(context, name, value, { httpOnly: true, sameSite: "Lax", secure, path, maxAge });
+}
+
+function removeCookie(context: Context, cookie: LinkCookie): void {
+  const { name, secure, path } = hostCookie(cookie);
+  deleteCookie(context, name, { secure, path });
 }
 
 function cookieName(state: string): string {

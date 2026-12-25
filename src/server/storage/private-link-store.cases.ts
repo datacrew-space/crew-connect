@@ -4,11 +4,34 @@ import type { RuntimeDatabase } from "./runtime-database.ts";
 import { describe, expect, it } from "vitest";
 import { parseOwnerId } from "../../owner.ts";
 
+/** For the backends that can be reset. */
+export function privateLinkResetTests(
+  getDatabase: () => RuntimeDatabase & { resetRuntimeData(): void | Promise<void> },
+): void {
+  it("keeps spent links through a data reset", async () => {
+    const id = crypto.randomUUID();
+    expect(await getDatabase().spentLinkStore.spend(id, later(15))).toBe(true);
+
+    await getDatabase().resetRuntimeData();
+
+    expect(await getDatabase().spentLinkStore.isSpent(id)).toBe(true);
+    expect(await getDatabase().spentLinkStore.spend(id, later(15))).toBe(false);
+  });
+}
+
 const later = (minutes: number): string => new Date(Date.now() + minutes * 60_000).toISOString();
 
 /** The people map and the spent-link records behave the same on every persistent backend. */
 export function privateLinkStoreTests(getDatabase: () => RuntimeDatabase): void {
   describe("people and spent links", () => {
+    it("finds a person's owner without creating the person", async () => {
+      const { slackPersonStore: people } = getDatabase();
+      expect(await people.findOwner("T0009", "U0009")).toBeUndefined();
+      expect(await people.findOwner("T0009", "U0009")).toBeUndefined();
+      const owner = await people.ownerFor("T0009", "U0009");
+      expect(await people.findOwner("T0009", "U0009")).toBe(owner);
+    });
+
     it("gives one permanent owner id to one Slack person, also on two simultaneous first uses", async () => {
       const { slackPersonStore: people } = getDatabase();
       const owners = await Promise.all(Array.from({ length: 6 }, () => people.ownerFor("T0001", "U0001")));

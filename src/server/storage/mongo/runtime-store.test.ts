@@ -9,7 +9,7 @@ import { AesGcmSecretCodec } from "../../secrets/secret-codec.ts";
 import { connectionRequestStoreTests } from "../connection-request-store.cases.ts";
 import { createNodeRuntimeDatabase } from "../node-runtime-database.ts";
 import { ownerSeparationTests } from "../owner-separation.cases.ts";
-import { privateLinkStoreTests } from "../private-link-store.cases.ts";
+import { privateLinkResetTests, privateLinkStoreTests } from "../private-link-store.cases.ts";
 import { runtimeDatabaseTests } from "../runtime-database.cases.ts";
 import { MongoSession } from "./client.ts";
 import { MongoUnsupportedStorageError } from "./disabled-stores.ts";
@@ -35,6 +35,7 @@ describe("MongoRuntimeDatabase", { timeout: 30_000 }, () => {
   connectionRequestStoreTests(() => database);
   ownerSeparationTests(() => database, 3);
   privateLinkStoreTests(() => database);
+  privateLinkResetTests(() => database);
   runtimeDatabaseTests((options) => MongoRuntimeDatabase.open(url, options));
 
   it("is selected by a MongoDB URL", async () => {
