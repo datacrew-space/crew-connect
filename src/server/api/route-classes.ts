@@ -19,6 +19,8 @@ export type RouteClass = "public" | "owner-scoped" | "admin-only" | "disabled";
 export const routeClasses: ReadonlyMap<string, RouteClass> = new Map<string, RouteClass>([
   ["GET /health", "public"],
   ["GET /oauth/callback", "public"],
+  ["GET /oauth/link", "public"],
+  ["POST /oauth/link", "public"],
 
   ["GET /v1/health", "owner-scoped"],
   ["GET /v1/providers", "owner-scoped"],
@@ -72,6 +74,7 @@ export const routeClasses: ReadonlyMap<string, RouteClass> = new Map<string, Rou
   ["DELETE /api/oauth/configs/:service", "admin-only"],
   ["POST /api/oauth/connection-requests", "admin-only"],
   ["POST /api/oauth/authorizations", "admin-only"],
+  ["POST /api/oauth/private-links", "admin-only"],
 
   // Console sign-in, which only the disabled web console uses.
   ["GET /api/auth/session", "disabled"],

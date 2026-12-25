@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 export interface ResponseCachePolicy {
   cacheControl: string;
   cloudflareCdnCacheControl?: string;
@@ -18,6 +19,7 @@ export function getResponseCachePolicy(method: string, path: string, status: num
 
   if (
     path.startsWith("/v1/connection-requests/") ||
+    path === "/api/oauth/private-links" ||
     path === "/api/oauth/connection-requests" ||
     path.startsWith("/api/oauth/connection-requests/") ||
     path === "/oauth/saas/complete"

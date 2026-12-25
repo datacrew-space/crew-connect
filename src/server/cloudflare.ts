@@ -131,6 +131,7 @@ async function createCloudflareApp(env: CloudflareEnv, publicOrigin: string): Pr
     publicOrigin,
     configuredOrigin: env.OOMOL_CONNECT_ORIGIN,
     secretCodec,
+    encryptionKey: env.OOMOL_CONNECT_ENCRYPTION_KEY,
     adminToken: env.OOMOL_CONNECT_ADMIN_TOKEN,
     runtimeToken: env.OOMOL_CONNECT_RUNTIME_TOKEN,
     eventVerifyToken: env.OOMOL_CONNECT_EVENT_VERIFY_TOKEN,

@@ -1,0 +1,99 @@
+// Added for crew-connect. See NOTICE.md.
+import type { PrivateLinkView } from "../../oauth/private-link-service.ts";
+import type { Context } from "hono";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
+
+import { oauthCompletionStyles } from "./oauth-completion-page.ts";
+
+const styles = `${oauthCompletionStyles}
+ul { margin: 8px 0 0; padding-left: 20px; }
+li { line-height: 24px; }
+`;
+let stylesHash: Promise<string> | undefined;
+
+async function hashStyles(): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(styles));
+  return `'sha256-${Buffer.from(digest).toString("base64")}'`;
+}
+
+/** The page a private link opens. Agreeing posts the link back; nothing happens until then. */
+export function renderPrivateLinkPage(
+  context: Context,
+  view: PrivateLinkView,
+  action: string,
+  token: string,
+): Promise<Response> {
+  const provider = escapeHtml(view.providerName);
+  const scopes = view.scopes.map((scope) => `<li><code>${escapeHtml(scope)}</code></li>`).join("");
+  return respond(
+    context,
+    200,
+    `Connect ${provider}`,
+    `<div class="header">
+    <h1>Connect your ${provider} account</h1>
+    <p>This link was made for <strong><bdi>${escapeHtml(view.displayName)}</bdi></strong> in Slack workspace <code>${escapeHtml(view.workspaceId)}</code>. If that is not you, close this page.</p>
+    <p>${provider} will be asked for:</p>
+    <ul>${scopes}</ul>
+  </div>
+  <form class="actions" method="post" action="${escapeHtml(action)}">
+    <input type="hidden" name="token" value="${escapeHtml(token)}">
+    <button class="button" type="submit">Continue to ${provider}</button>
+  </form>`,
+    // Browsers apply form-action to the redirect that answers the form too.
+    `'self' ${view.authorizationOrigin}`,
+  );
+}
+
+/** The one answer for a link or sign-in that cannot go on. It gives no internal reason. */
+export function renderPrivateLinkRefusal(context: Context, status: ContentfulStatusCode): Promise<Response> {
+  return respond(
+    context,
+    status,
+    "Not connected",
+    `<div class="header">
+    <h1>Not connected</h1>
+    <p>This link or sign-in cannot be used. Ask for a new link and open it in one browser from start to finish.</p>
+  </div>`,
+    "'none'",
+  );
+}
+
+async function respond(
+  context: Context,
+  status: ContentfulStatusCode,
+  title: string,
+  body: string,
+  formAction: string,
+): Promise<Response> {
+  stylesHash ??= hashStyles();
+  context.header(
+    "Content-Security-Policy",
+    `default-src 'none'; style-src ${await stylesHash}; form-action ${formAction}; base-uri 'none'; frame-ancestors 'none'`,
+  );
+  context.header("Referrer-Policy", "no-referrer");
+  context.header("X-Content-Type-Options", "nosniff");
+  context.header("X-Frame-Options", "DENY");
+  return context.html(
+    `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title}</title>
+<style>${styles}</style>
+</head>
+<body>
+<main class="card">
+  ${body}
+</main>
+</body>
+</html>`,
+    status,
+  );
+}
+
+const htmlEntities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => htmlEntities[character]!);
+}

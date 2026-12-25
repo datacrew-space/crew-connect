@@ -497,6 +497,10 @@ export class ConnectionService {
     return connection;
   }
 
+  findStoredConnection(owner: OwnerId, service: string, name: string): Promise<StoredConnection | undefined> {
+    return this.store.get(owner, service, name);
+  }
+
   async listManagedConnections(owner: OwnerId): Promise<ManagedConnectionSummary[]> {
     return (await this.store.list(owner)).map((stored) => this.createManagedConnectionSummary(stored));
   }

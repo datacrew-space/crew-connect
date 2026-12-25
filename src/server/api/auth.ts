@@ -156,6 +156,8 @@ function isPublicPath(path: string, method: string): boolean {
     path === "/health" ||
     (method === "GET" && path === "/oauth/saas/complete") ||
     path === "/oauth/callback" ||
+    // The private link page: the signed link in the request is its credential.
+    ((method === "GET" || method === "POST") && path === "/oauth/link") ||
     path.startsWith("/oauth/callback/") ||
     (method === "GET" && path === "/api/auth/session") ||
     (method === "POST" && path === "/api/auth/logout") ||
@@ -361,6 +363,7 @@ function isConnectionManagementPath(path: string): boolean {
     path === "/v1/connections" ||
     path.startsWith("/v1/connections/") ||
     path.startsWith("/v1/connection-requests/") ||
+    path === "/api/oauth/private-links" ||
     path === "/api/oauth/connection-requests" ||
     path.startsWith("/api/oauth/connection-requests/")
   );
