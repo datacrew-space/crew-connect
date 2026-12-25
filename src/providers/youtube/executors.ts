@@ -8,7 +8,6 @@ import { defineOAuthProviderExecutors } from "../provider-executors.ts";
 import { defineProviderProxy, providerProxyEndpointPrefixes } from "../provider-proxy.ts";
 import { ProviderDispatchRequestError, ProviderRequestError } from "../provider-runtime.ts";
 import { youtubeActionHandlers } from "./runtime.ts";
-import { youtubeReadScopes, youtubeWriteScopes } from "./scopes.ts";
 
 const service = "youtube";
 const youtubeOwnChannelUrl = "https://www.googleapis.com/youtube/v3/channels?part=id,snippet&mine=true";
@@ -24,8 +23,6 @@ const identityScopes = [
   "https://www.googleapis.com/auth/userinfo.profile",
 ];
 
-const channelReadingScopes = [...youtubeReadScopes, ...youtubeWriteScopes, "https://www.googleapis.com/auth/youtube"];
-
 export const credentialValidators: CredentialValidators = {
   async oauth2(input, { fetcher, signal }) {
     const options = { accessToken: input.accessToken, fetcher, signal };
@@ -33,6 +30,7 @@ export const credentialValidators: CredentialValidators = {
       () => googleJsonRequest<{ email?: string; name?: string; sub?: string }>(googleUserInfoUrl, options),
       input.metadata.scope,
       identityScopes,
+      [401, 403],
     );
     const channel = await readChosenChannel(options);
     const accountId = account?.email ?? account?.sub ?? channel?.id;

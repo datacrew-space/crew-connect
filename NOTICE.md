@@ -186,3 +186,4 @@ This project is a fork of oomol-lab/open-connector v1.9.4. These upstream files 
 - `src/server/api/runtime-api.test.ts`
 - `src/oauth/oauth-credential-refresh-service.ts`
 - `docs/catalog-format.md`
+- `src/providers/googledocs/actions.ts`

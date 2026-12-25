@@ -41,11 +41,13 @@ Classes come from Google's [Gmail scope list](https://developers.google.com/work
 
 ### Gmail send only
 
-A `gmail.send` grant cannot read the mailbox profile, so the connection shows as "Gmail (address unknown)".
+Not confirmed: a `gmail.send` grant cannot read the mailbox profile. When Google refuses it, the connection shows as "Gmail (address unknown)".
 
 ### Drive with `drive.file` only
 
-The app sees only the files it created or that the person opened with it. To create a formatted Google Doc from
+The app sees only the files it created or that the person opened with it. Not confirmed: `drive.file` alone is enough
+for the account check at connect, which actions accept it, and that Google converts Markdown into a formatted document
+on upload. To create a formatted Google Doc from
 Markdown, send a multipart upload through the Drive proxy (`POST /v1/proxy/googledrive`, endpoint
 `/upload/drive/v3/files`, `uploadType=multipart`), with `mimeType` `application/vnd.google-apps.document` in the
 metadata part and `text/markdown` as the media part's type. The `googledrive.files.create` action takes a single

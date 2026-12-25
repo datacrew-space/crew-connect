@@ -152,6 +152,7 @@ describe("a Google scope refusal", () => {
 });
 
 const gmailSend = "https://www.googleapis.com/auth/gmail.send";
+const gmailReadonly = "https://www.googleapis.com/auth/gmail.readonly";
 const youtubeUpload = "https://www.googleapis.com/auth/youtube.upload";
 
 interface GrantStandIn {
@@ -161,6 +162,8 @@ interface GrantStandIn {
   expiresIn?: number;
   /** Paths Google refuses for insufficient scope. */
   refused?: string[];
+  /** Paths Google refuses with a 403 carrying this reason. */
+  errors?: Record<string, string>;
   channel?: { id: string; title: string };
 }
 
@@ -185,6 +188,8 @@ function stubGoogle(grant: GrantStandIn): string[] {
       if (grant.refused?.includes(url.pathname)) {
         return Response.json({ error: { errors: [{ reason: "insufficientPermissions" }] } }, { status: 403 });
       }
+      const reason = grant.errors?.[url.pathname];
+      if (reason) return Response.json({ error: { errors: [{ reason }] } }, { status: 403 });
       if (url.pathname === "/youtube/v3/channels") {
         const { id, title } = grant.channel!;
         return Response.json({ items: [{ id, snippet: { title } }] });
@@ -211,6 +216,46 @@ describe("narrow and changing Google grants", () => {
       token,
     );
     expect(await sent.json()).toMatchObject({ success: true });
+  });
+
+  it("connects Gmail send only when Google refuses the profile without saying why", async () => {
+    stubGoogle({ scope: gmailSend, errors: { "/gmail/v1/users/me/profile": "forbidden" } });
+    runtime = await createConnectorRuntime(await fixture("gmail"));
+
+    const { connection } = await connect("gmail", [gmailSend]);
+
+    expect(connection.displayName).toBe("Gmail (address unknown)");
+  });
+
+  it.each([
+    ["a mailbox grant", gmailReadonly, "accessNotConfigured"],
+    ["a send-only grant", gmailSend, "userRateLimitExceeded"],
+  ])("does not connect Gmail for %s refused with %s", async (_case, scope, reason) => {
+    stubGoogle({ scope, errors: { "/gmail/v1/users/me/profile": reason } });
+    runtime = await createConnectorRuntime(await fixture("gmail"));
+
+    await expect(connect("gmail", [scope])).rejects.toThrow();
+  });
+
+  it("names the scope Google asks for when the refusal has only a header", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (input) => {
+        const url = new URL(new Request(input).url);
+        if (url.pathname !== "/drive/v3/files/new-doc") return standIn(url);
+        const challenge = `Bearer error="insufficient_scope", scope="${driveMetadata}"`;
+        return new Response(null, { status: 403, headers: { "www-authenticate": challenge } });
+      }),
+    );
+    runtime = await createConnectorRuntime(await fixture());
+    const { alias, token } = await connect();
+
+    const answer = await send("/v1/actions/googledrive.files.get", { alias, input: { fileId: "new-doc" } }, token);
+
+    expect(await answer.json()).toMatchObject({
+      errorCode: "insufficient_scope",
+      message: expect.stringContaining(`Google accepts any one of these: ${driveMetadata}.`),
+    });
   });
 
   it("connects YouTube with youtube.upload alone and says the channel is unknown", async () => {

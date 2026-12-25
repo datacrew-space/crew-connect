@@ -60,12 +60,14 @@ function hasScopeReason(body: string): boolean {
 
 /**
  * Read an account detail at connect that a narrow grant may not cover: `undefined` when Google refused it for scope,
- * or refused it and the recorded grant holds none of `readingScopes`. Anything else still fails.
+ * or refused it without saying why and the recorded grant holds none of `readingScopes`. Anything else still fails,
+ * including a rate limit.
  */
 export async function readIfGranted<T>(
   read: () => Promise<T>,
   recordedScope: unknown,
   readingScopes: readonly string[],
+  refusalStatuses: readonly number[] = [403],
 ): Promise<T | undefined> {
   try {
     return await read();
@@ -73,7 +75,7 @@ export async function readIfGranted<T>(
     if (!(error instanceof ProviderRequestError) || error instanceof ProviderDispatchRequestError) throw error;
     if (error.code === "insufficient_scope") return undefined;
     const granted = optionalString(recordedScope)?.split(/\s+/);
-    const refused = error.status === 401 || error.status === 403;
+    const refused = error.code === undefined && refusalStatuses.includes(error.status);
     if (refused && granted && !readingScopes.some((scope) => granted.includes(scope))) return undefined;
     throw error;
   }

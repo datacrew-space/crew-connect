@@ -5,6 +5,7 @@ import { createCatalogStore } from "../catalog-store.ts";
 import { OAuthClientConfigService } from "../oauth/oauth-client-config-service.ts";
 import { provider as gmail } from "./gmail/definition.ts";
 import { provider as googlecalendar } from "./googlecalendar/definition.ts";
+import { provider as googledocs } from "./googledocs/definition.ts";
 import { provider as googledrive } from "./googledrive/definition.ts";
 import { provider as youtube } from "./youtube/definition.ts";
 
@@ -16,7 +17,7 @@ const youtubeUpload = "https://www.googleapis.com/auth/youtube.upload";
 const youtubeReadonly = "https://www.googleapis.com/auth/youtube.readonly";
 const youtubeFull = "https://www.googleapis.com/auth/youtube.force-ssl";
 
-const providers = [gmail, googlecalendar, googledrive, youtube];
+const providers = [gmail, googlecalendar, googledocs, googledrive, youtube];
 
 function configService(): OAuthClientConfigService {
   const configs = new Map<string, OAuthClientConfig>();
@@ -79,6 +80,11 @@ describe("narrow Google scopes", () => {
       "googlecalendar.list_calendars",
       ["https://www.googleapis.com/auth/calendar.readonly"],
       [["https://www.googleapis.com/auth/calendar.calendarlist.readonly"]],
+    ],
+    [
+      "googledocs.get_document_plaintext",
+      ["https://www.googleapis.com/auth/documents.readonly", driveFile],
+      [["https://www.googleapis.com/auth/documents.readonly"], [driveFile]],
     ],
   ])("%s says which other scopes are enough", (id, requiredScopes, alternativeScopes) => {
     expect(action(id).requiredScopes).toEqual(requiredScopes);

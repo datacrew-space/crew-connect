@@ -197,14 +197,15 @@ async function extractGoogleError(
   response: Response,
 ): Promise<{ message: string; details: unknown; refusal?: ProviderRequestError }> {
   const rawText = await response.text().catch(() => "");
+  const refusal = readGoogleScopeRefusal(response, rawText);
   if (!rawText) {
     return {
+      refusal,
       message: `${service} request failed with ${response.status}`,
       details: { status: response.status },
     };
   }
 
-  const refusal = readGoogleScopeRefusal(response, rawText);
   try {
     const parsed = JSON.parse(rawText) as Record<string, unknown>;
     const error = optionalRecord(parsed.error);
