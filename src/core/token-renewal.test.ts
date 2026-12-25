@@ -60,6 +60,61 @@ describe("a refused Google token", () => {
     expect(renewal.credential.accessToken).toBe("new");
   });
 
+  it("is shared by requests refused together", async () => {
+    const { transport } = standIn();
+    const renew = refreshed();
+    const renewal = new TokenRenewal(credential("old"), renew);
+    const guarded = createGuardedFetch({ fetch: transport });
+    const request = () => guarded(api, { headers: { authorization: "Bearer old" } });
+
+    const responses = await withTokenRenewal(renewal, () => Promise.all([request(), request()]));
+
+    expect(responses.map((response) => response.status)).toEqual([200, 200]);
+    expect(renew).toHaveBeenCalledTimes(1);
+  });
+
+  it("is replaced on a later request that still carries it", async () => {
+    const { seen, transport } = standIn();
+    const renew = refreshed();
+    const renewal = new TokenRenewal(credential("old"), renew);
+    const guarded = createGuardedFetch({ fetch: transport });
+    const request = () => guarded(api, { headers: { authorization: "Bearer old" } });
+
+    await withTokenRenewal(renewal, request);
+    const later = await withTokenRenewal(renewal, request);
+
+    expect(later.status).toBe(200);
+    expect(seen.map((sent) => sent.authorization)).toEqual(["Bearer old", "Bearer new", "Bearer new"]);
+  });
+
+  it("is refreshed only once, and a later refusal of the new token says so", async () => {
+    let accepted = "new";
+    const transport = vi.fn<typeof fetch>(async (input, init) => {
+      const authorization = new Request(input, init).headers.get("authorization");
+      return new Response(null, { status: authorization === `Bearer ${accepted}` ? 200 : 401 });
+    });
+    const renew = refreshed();
+    const renewal = new TokenRenewal(credential("old"), renew);
+    const guarded = createGuardedFetch({ fetch: transport });
+    await withTokenRenewal(renewal, () => guarded(api, { headers: { authorization: "Bearer old" } }));
+
+    accepted = "none";
+    const refused = await withTokenRenewal(renewal, () => guarded(api, { headers: { authorization: "Bearer new" } }));
+
+    expect(refused.status).toBe(401);
+    expect(renew).toHaveBeenCalledTimes(1);
+    const failed = { ok: false, error: { code: "authorization_failed", message: "Refused." } };
+    expect(renewal.explain(failed).error.message).toContain("may be missing a permission");
+  });
+
+  it("is not refreshed for a refusal other than 401", async () => {
+    const renew = refreshed();
+
+    await send(renew, async () => new Response(null, { status: 403 }), api);
+
+    expect(renew).not.toHaveBeenCalled();
+  });
+
   it("does not send a streamed body twice", async () => {
     const { seen, transport } = standIn();
     const renew = refreshed();

@@ -106,6 +106,7 @@ const races = 8;
 export async function expectLosingRefreshKeepsTheWinner(
   first: IConnectionStore,
   second: IConnectionStore,
+  google = true,
 ): Promise<void> {
   const stored = await first.set(owner, "example", "work", unexpiredOAuth("access-0"));
   let issued = 0;
@@ -114,7 +115,7 @@ export async function expectLosingRefreshKeepsTheWinner(
   const renew = (store: IConnectionStore): Promise<OAuthCredential | undefined> =>
     new CredentialResolver({
       store,
-      isGoogleOAuth: () => true,
+      isGoogleOAuth: () => google,
       oauthCredentials: {
         refresh: async (_service, current) => {
           const accessToken = `access-${++issued}`;
@@ -129,7 +130,9 @@ export async function expectLosingRefreshKeepsTheWinner(
 
   const saved = (await first.get(owner, "example", "work")) as StoredLocalConnection;
   const { accessToken } = saved.credential as OAuthCredential;
-  expect(renewed.map((credential) => credential?.accessToken)).toEqual([accessToken, accessToken]);
+  // Other providers keep their behaviour: each server answers with the token it was given.
+  const expected = google ? [accessToken, accessToken] : ["access-1", "access-2"];
+  expect(renewed.map((credential) => credential?.accessToken).sort()).toEqual(expected);
   expect(issued).toBe(2);
 }
 
@@ -279,6 +282,47 @@ export function runtimeDatabaseTests(open: OpenRuntimeDatabase): void {
 
     it("keeps the first saved token when two servers refresh a refused Google token at once", async () => {
       await expectLosingRefreshKeepsTheWinner((await connect()).connectionStore, (await connect()).connectionStore);
+    });
+
+    it("leaves another provider's simultaneous refreshes as they were", async () => {
+      const stores = [(await connect()).connectionStore, (await connect()).connectionStore] as const;
+
+      await expectLosingRefreshKeepsTheWinner(...stores, false);
+    });
+
+    it("refreshes once when a second refusal arrives while the token is being replaced", async () => {
+      const store = (await connect()).connectionStore;
+      const stored = await store.set(owner, "example", "work", {
+        ...expiredOAuth(),
+        expiresAt: "2099-01-01T00:00:00.000Z",
+      });
+      let refreshes = 0;
+      let reads = 0;
+      let finished: () => void = () => {};
+      const firstFinished = new Promise<void>((resolve) => (finished = resolve));
+      const resolver = new CredentialResolver({
+        // A second read is held until the first renewal is over, so it would return what that one replaced.
+        store: Object.assign(Object.create(store) as IConnectionStore, {
+          get: async (...selector: Parameters<IConnectionStore["get"]>) => {
+            const row = await store.get(...selector);
+            if (++reads === 2) await firstFinished;
+            return row;
+          },
+        }),
+        oauthCredentials: {
+          refresh: async (_service, current) => ({ ...current, accessToken: `access-${++refreshes}` }),
+        },
+      });
+      const renew = () => resolver.renewRejected(stored, stored.credential as OAuthCredential);
+
+      const first = renew().finally(finished);
+      const second = renew();
+
+      await expect(Promise.all([first, second])).resolves.toMatchObject([
+        { accessToken: "access-1" },
+        { accessToken: "access-1" },
+      ]);
+      expect(refreshes).toBe(1);
     });
 
     it("keeps a reconnect that happened while a refused token was being refreshed", async () => {
