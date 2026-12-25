@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ExecutionResult } from "../../core/types.ts";
 
 const maxNodes = 256;
@@ -18,6 +19,7 @@ const safeErrorMessages: Record<string, string> = {
   authorization_failed: "The provider rejected authorization.",
   connection_not_found: "The requested connection was not found.",
   executor_unavailable: "The action executor is unavailable.",
+  insufficient_scope: "The connection is missing a required OAuth scope.",
   internal_error: "The action failed unexpectedly.",
   invalid_input: "The action input was invalid.",
   oauth_refresh_unavailable: "The OAuth credential could not be refreshed.",

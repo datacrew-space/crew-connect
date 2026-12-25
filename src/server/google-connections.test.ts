@@ -230,6 +230,8 @@ describe("narrow and changing Google grants", () => {
   it.each([
     ["a mailbox grant", gmailReadonly, "accessNotConfigured"],
     ["a send-only grant", gmailSend, "userRateLimitExceeded"],
+    ["a send-only grant", gmailSend, "accessNotConfigured"],
+    ["a send-only grant", gmailSend, "domainPolicy"],
   ])("does not connect Gmail for %s refused with %s", async (_case, scope, reason) => {
     stubGoogle({ scope, errors: { "/gmail/v1/users/me/profile": reason } });
     runtime = await createConnectorRuntime(await fixture("gmail"));

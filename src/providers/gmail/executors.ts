@@ -1413,9 +1413,10 @@ const gmailRateLimitReasons = new Set(["rateLimitExceeded", "userRateLimitExceed
 
 const gmailExhaustedQuotaReasons = new Set(["dailyLimitExceeded", "quotaExceeded"]);
 
-/** A Gmail API failure that also records whether the upstream reason was an exhausted quota. */
+/** A Gmail API failure that also records the upstream reasons and whether one was an exhausted quota. */
 class GmailRequestError extends ProviderRequestError {
   readonly quotaExhausted: boolean;
+  readonly reasons: readonly string[];
 
   constructor(
     status: number,
@@ -1423,9 +1424,11 @@ class GmailRequestError extends ProviderRequestError {
     details: unknown,
     code: ProviderErrorCode | undefined,
     quotaExhausted: boolean,
+    reasons: readonly string[],
   ) {
     super(status, message, details, code);
     this.quotaExhausted = quotaExhausted;
+    this.reasons = reasons;
   }
 }
 
@@ -1450,6 +1453,7 @@ async function readGmailError(response: Response): Promise<ProviderRequestError>
     retryAfterSeconds === undefined ? withRetryAfterSeconds(response) : { retryAfterSeconds },
     rateLimited ? "rate_limited" : undefined,
     quotaExhausted,
+    reasons,
   );
 }
 

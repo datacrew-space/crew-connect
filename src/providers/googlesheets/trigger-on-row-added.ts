@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { PollContext, PollDefinition, PollEvent } from "../../triggers/common/poll.ts";
 import type { ConnectorProxyResult } from "../../triggers/common/proxy.ts";
 import type { JsonValue } from "../../triggers/common/types.ts";
@@ -266,7 +267,8 @@ async function get(
 
 function success(result: ConnectorProxyResult, operation: string): void {
   if (result.status >= 200 && result.status < 300) return;
-  if (result.status == 401) throw new PollConnectionError(`Google Sheets ${operation} rejected the Connection.`);
+  if (result.status == 401 || result.errorCode == "insufficient_scope")
+    throw new PollConnectionError(`Google Sheets ${operation} rejected the Connection.`);
   const haystack = JSON.stringify(result.data ?? null).toLowerCase();
   if (result.status == 403) {
     if (quotaMarkers.some((marker) => haystack.includes(marker)))

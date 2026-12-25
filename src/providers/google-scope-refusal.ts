@@ -58,10 +58,21 @@ function hasScopeReason(body: string): boolean {
   );
 }
 
+/** Reasons for a refusal that a wider grant would not lift: a disabled API, an administrator's policy, or quota. */
+const nonScopeReasons = new Set([
+  "accessNotConfigured",
+  "SERVICE_DISABLED",
+  "domainPolicy",
+  "rateLimitExceeded",
+  "userRateLimitExceeded",
+  "dailyLimitExceeded",
+  "quotaExceeded",
+]);
+
 /**
  * Read an account detail at connect that a narrow grant may not cover: `undefined` when Google refused it for scope,
  * or refused it without saying why and the recorded grant holds none of `readingScopes`. Anything else still fails,
- * including a rate limit.
+ * including a rate limit and an error whose `reasons` name a cause other than the grant.
  */
 export async function readIfGranted<T>(
   read: () => Promise<T>,
@@ -75,7 +86,11 @@ export async function readIfGranted<T>(
     if (!(error instanceof ProviderRequestError) || error instanceof ProviderDispatchRequestError) throw error;
     if (error.code === "insufficient_scope") return undefined;
     const granted = optionalString(recordedScope)?.split(/\s+/);
-    const refused = error.code === undefined && refusalStatuses.includes(error.status);
+    const reasons = "reasons" in error && Array.isArray(error.reasons) ? error.reasons : [];
+    const refused =
+      error.code === undefined &&
+      refusalStatuses.includes(error.status) &&
+      !reasons.some((reason) => nonScopeReasons.has(reason));
     if (refused && granted && !readingScopes.some((scope) => granted.includes(scope))) return undefined;
     throw error;
   }

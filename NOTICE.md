@@ -140,6 +140,11 @@ This project is a fork of oomol-lab/open-connector v1.9.4. These upstream files 
 - `src/triggers/store.ts`
 - `src/triggers/subscriptions.ts`
 - `src/triggers/trigger-runner.ts`
+- `src/triggers/common/proxy.ts`
+- `src/providers/googlesheets/trigger-on-row-added.ts`
+- `src/providers/googledrive/trigger-on-file-change.ts`
+- `src/server/actions/run-log-summary.ts`
+- `src/server/actions/run-log-summary.test.ts`
 - `src/core/provider-definition.ts`
 - `src/core/types.ts`
 - `src/providers/gmail/actions.ts`

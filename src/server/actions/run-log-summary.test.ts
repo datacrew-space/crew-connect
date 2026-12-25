@@ -1,5 +1,15 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import { describe, expect, it } from "vitest";
 import { safeRunLogError, summarizeForRunLog } from "./run-log-summary.ts";
+
+describe("safeRunLogError", () => {
+  it("explains a missing scope without repeating the provider's message", () => {
+    expect(safeRunLogError({ code: "insufficient_scope", message: "upstream words" })).toEqual({
+      errorCode: "insufficient_scope",
+      errorMessage: "The connection is missing a required OAuth scope.",
+    });
+  });
+});
 
 describe("summarizeForRunLog", () => {
   it("redacts credentials by path, value pattern, and URL", () => {
