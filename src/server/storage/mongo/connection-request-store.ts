@@ -9,6 +9,7 @@ import type {
 } from "../connection-request-store.ts";
 import type { MongoSession } from "./client.ts";
 
+import { matchesBrowserBinding } from "../connection-request-store.ts";
 import { isDuplicateKey, text } from "./client.ts";
 import { providerAccountId } from "./connection-store.ts";
 import { MongoUnsupportedStorageError } from "./disabled-stores.ts";
@@ -104,13 +105,16 @@ export class MongoConnectionRequestStore implements Pick<
     };
   }
 
-  async claim(state: string): Promise<PendingConnectionRequest | undefined> {
-    const row = await this.mongo.collections.requests.findOneAndUpdate(
-      { state: text(state), phase: "pending", expires_at: { $gt: new Date().toISOString() } },
-      { $set: { phase: "processing", updated_at: Date.now() } },
-      { returnDocument: "after" },
-    );
-    return row?.value ? (JSON.parse(await this.codec.decode(row.value)) as PendingConnectionRequest) : undefined;
+  async claim(state: string, browserSecret?: string): Promise<PendingConnectionRequest | undefined> {
+    const { requests } = this.mongo.collections;
+    const claimable = { state: text(state), phase: "pending" as const, expires_at: { $gt: new Date().toISOString() } };
+    const found = await requests.findOne(claimable);
+    if (!found?.value) return undefined;
+    const pending = JSON.parse(await this.codec.decode(found.value)) as PendingConnectionRequest;
+    // A browser-bound request is left untouched without the matching secret.
+    if (!matchesBrowserBinding(pending, browserSecret)) return undefined;
+    const claimed = await requests.updateOne(claimable, { $set: { phase: "processing", updated_at: Date.now() } });
+    return claimed.modifiedCount === 1 ? pending : undefined;
   }
 
   async fail(id: string, errorCode: string, errorMessage: string): Promise<void> {

@@ -12,6 +12,7 @@ import { connectionRequestStoreTests } from "../connection-request-store.cases.t
 import { defaultMigrationSource } from "../migration-source.ts";
 import { createNodeRuntimeDatabase, migratePostgresRuntimeDatabase } from "../node-runtime-database.ts";
 import { ownerSeparationTests } from "../owner-separation.cases.ts";
+import { privateLinkStoreTests } from "../private-link-store.cases.ts";
 import { runtimeDatabaseTests } from "../runtime-database.cases.ts";
 import { RuntimeTokenService } from "../runtime-token-service.ts";
 import { saasProjectStoreTests, saasMaintenanceTests } from "../saas-project-store.cases.ts";
@@ -170,6 +171,7 @@ describe("PostgreSQL migrations with PGlite", () => {
           { name: "0017_trigger_subscriptions.sql" },
           { name: "0018_connection_retirement.sql" },
           { name: "0019_connection_owner.sql" },
+          { name: "0020_private_links.sql" },
         ],
       });
 
@@ -234,6 +236,7 @@ describe("PostgreSQL migrations with a custom migration source", () => {
           { name: "0017_trigger_subscriptions.sql" },
           { name: "0018_connection_retirement.sql" },
           { name: "0019_connection_owner.sql" },
+          { name: "0020_private_links.sql" },
           { name: "9998_custom.sql" },
         ],
       });
@@ -319,6 +322,7 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
 
   connectionRequestStoreTests(() => database);
   ownerSeparationTests(() => database, 5);
+  privateLinkStoreTests(() => database);
   runtimeDatabaseTests((options) => PostgresRuntimeDatabase.open(testServer.url, options));
   triggerStoreTests(() => database);
 

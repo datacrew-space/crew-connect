@@ -38,6 +38,8 @@ import {
 } from "../runtime-sql.ts";
 import { DEFAULT_RUN_LIMIT } from "../runtime-store.ts";
 import { SaasProjectStore } from "../saas-project-store.ts";
+import { SqlSlackPersonStore } from "../slack-person-store.ts";
+import { SqlSpentLinkStore } from "../spent-link-store.ts";
 import { SqlTriggerStore } from "../trigger-store.ts";
 
 type SecretJsonTable = "oauth_client_configs";
@@ -54,6 +56,8 @@ export class D1RuntimeDatabase implements RuntimeDatabase {
   readonly triggerStore: SqlTriggerStore;
   readonly oauthClientConfigStore: D1OAuthClientConfigStore;
   readonly oauthStateStore: SqlOAuthStateStore;
+  readonly slackPersonStore: SqlSlackPersonStore;
+  readonly spentLinkStore: SqlSpentLinkStore;
   readonly runtimeTokenStore: D1RuntimeTokenStore;
   readonly runtimePolicyStore: D1RuntimePolicyStore;
   readonly runLogStore: D1RunLogStore;
@@ -72,6 +76,8 @@ export class D1RuntimeDatabase implements RuntimeDatabase {
     this.saasProjectStore = new SaasProjectStore(transaction, secretCodec);
     this.oauthClientConfigStore = new D1OAuthClientConfigStore(database, secretCodec);
     this.oauthStateStore = new SqlOAuthStateStore(transaction, secretCodec);
+    this.slackPersonStore = new SqlSlackPersonStore(transaction);
+    this.spentLinkStore = new SqlSpentLinkStore(transaction);
     this.runtimeTokenStore = new D1RuntimeTokenStore(database);
     this.runtimePolicyStore = new D1RuntimePolicyStore(database);
     this.runLogStore = new D1RunLogStore(database, options.runLimit ?? DEFAULT_RUN_LIMIT);

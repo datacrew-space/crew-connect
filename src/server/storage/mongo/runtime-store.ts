@@ -20,6 +20,8 @@ import type { IRuntimePolicyStore, RuntimePolicyRecord } from "../runtime-policy
 import type { IRunLogStore, RunLog, RunLogListInput, RunLogPage, RunLogWriteResult } from "../runtime-store.ts";
 import type { IRuntimeTokenStore, RuntimeTokenRecord } from "../runtime-token-service.ts";
 import type { ISaasProjectStore } from "../saas-project-store.ts";
+import type { ISlackPersonStore } from "../slack-person-store.ts";
+import type { ISpentLinkStore } from "../spent-link-store.ts";
 import type { IdempotencyDocument, MongoTimeouts, RunDocument, RuntimeTokenDocument } from "./client.ts";
 import type { ClientSession, Collection, Document, Filter } from "mongodb";
 
@@ -33,6 +35,7 @@ import { createMongoConnectionRequestStore } from "./connection-request-store.ts
 import { MongoConnectionStore } from "./connection-store.ts";
 import { refusingStore } from "./disabled-stores.ts";
 import { MongoOAuthStateStore } from "./oauth-state-store.ts";
+import { MongoSlackPersonStore, MongoSpentLinkStore } from "./private-link-stores.ts";
 
 export interface MongoRuntimeDatabaseOptions extends MongoTimeouts {
   logger?: RuntimeLogger;
@@ -49,6 +52,8 @@ export class MongoRuntimeDatabase implements RuntimeDatabase {
   readonly connectionStore: IConnectionStore;
   readonly oauthClientConfigStore: IOAuthClientConfigStore;
   readonly oauthStateStore: IOAuthStateStore;
+  readonly slackPersonStore: ISlackPersonStore;
+  readonly spentLinkStore: ISpentLinkStore;
   readonly runtimeTokenStore: IRuntimeTokenStore;
   readonly runtimePolicyStore: IRuntimePolicyStore;
   readonly runLogStore: IRunLogStore;
@@ -64,6 +69,8 @@ export class MongoRuntimeDatabase implements RuntimeDatabase {
     this.connectionStore = new MongoConnectionStore(mongo, codec);
     this.connectionRequestStore = createMongoConnectionRequestStore(mongo, codec);
     this.oauthStateStore = new MongoOAuthStateStore(mongo, codec);
+    this.slackPersonStore = new MongoSlackPersonStore(mongo);
+    this.spentLinkStore = new MongoSpentLinkStore(mongo);
     this.oauthClientConfigStore = new MongoOAuthClientConfigStore(mongo, codec);
     this.runtimeTokenStore = new MongoRuntimeTokenStore(mongo.collections.tokens);
     this.runtimePolicyStore = new MongoRuntimePolicyStore(mongo);
@@ -97,6 +104,7 @@ export class MongoRuntimeDatabase implements RuntimeDatabase {
       c.policy,
       c.runs,
       c.idempotency,
+      c.slackPeople,
     ] as unknown as Collection<Document>[];
     const generation = crypto.randomUUID();
     await this.mongo.transaction(async (session) => {
