@@ -134,3 +134,4 @@ This project is a fork of oomol-lab/open-connector v1.9.4. These upstream files 
 - `src/triggers/store.ts`
 - `src/triggers/subscriptions.ts`
 - `src/triggers/trigger-runner.ts`
+- `vitest.config.ts`
