@@ -1442,7 +1442,10 @@ async function readGmailError(response: Response): Promise<ProviderRequestError>
   } catch {
     // A malformed response must not expose its raw body or change status classification.
   }
-  const reasons = looseArray(error?.errors).flatMap((entry) => optionalString(optionalRecord(entry)?.reason) ?? []);
+  // Some causes, such as a disabled API, are named only in `details`.
+  const reasons = [...looseArray(error?.errors), ...looseArray(error?.details)].flatMap(
+    (entry) => optionalString(optionalRecord(entry)?.reason) ?? [],
+  );
   const quotaExhausted = reasons.some((reason) => gmailExhaustedQuotaReasons.has(reason));
   const rateLimited =
     response.status === 403 && (quotaExhausted || reasons.some((reason) => gmailRateLimitReasons.has(reason)));

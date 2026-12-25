@@ -239,6 +239,24 @@ describe("narrow and changing Google grants", () => {
     await expect(connect("gmail", [scope])).rejects.toThrow();
   });
 
+  it("does not connect Gmail for a send-only grant when the API is disabled and only the details say so", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (input, init) => {
+        const request = new Request(input, init);
+        const url = new URL(request.url);
+        if (url.href === "https://oauth2.googleapis.com/token")
+          return Response.json({ access_token: "fixture-access-token", scope: gmailSend, token_type: "Bearer" });
+        if (url.pathname !== "/gmail/v1/users/me/profile") return standIn(url);
+        const error = { status: "PERMISSION_DENIED", details: [{ reason: "SERVICE_DISABLED" }] };
+        return Response.json({ error }, { status: 403 });
+      }),
+    );
+    runtime = await createConnectorRuntime(await fixture("gmail"));
+
+    await expect(connect("gmail", [gmailSend])).rejects.toThrow();
+  });
+
   it("names the scope Google asks for when the refusal has only a header", async () => {
     vi.stubGlobal(
       "fetch",
