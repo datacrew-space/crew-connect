@@ -2,6 +2,7 @@
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { measureCompilers, printDiagnostics } from "./ci-diagnostics.ts";
 
 const rootDir = process.cwd();
 const tscBin = join(rootDir, "node_modules/typescript/bin/tsc");
@@ -29,10 +30,17 @@ await mkdir(buildInfoDir, { recursive: true });
 const projects = selectProjects(process.argv.slice(2));
 // One compiler at a time: the CI runner is shared, and running all three together adds their peak memory together.
 const results: TypecheckResult[] = [];
+if (process.env.CI) {
+  printDiagnostics("typecheck start");
+}
 for (const project of projects) {
   results.push(await typecheckProject(project));
 }
 const failedResults = results.filter((result) => result.exitCode !== 0);
+if (process.env.CI) {
+  printDiagnostics("typecheck end");
+  await measureCompilers();
+}
 
 for (const result of failedResults.length > 0 ? results : results.filter((result) => result.output)) {
   if (result.output) {
