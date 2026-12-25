@@ -1,6 +1,6 @@
 // Temporary: measures the CI runner. Removed before this pull request is ready.
 import { spawn } from "node:child_process";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, cpus, freemem, loadavg, totalmem } from "node:os";
 
 function read(path: string): string {
@@ -36,10 +36,10 @@ export async function measureCompilers(): Promise<void> {
   }
 
   const variants: Variant[] = [
-    ...repeat(3, { label: "src alone", projects: ["src"], env: {} }),
-    ...repeat(3, { label: "src GOMEMLIMIT=3000MiB", projects: ["src"], env: { GOMEMLIMIT: "3000MiB" } }),
+    ...repeat(2, { label: "src GOMEMLIMIT=3000MiB", projects: ["src"], env: { GOMEMLIMIT: "3000MiB" } }),
     ...repeat(2, { label: "src GOMEMLIMIT=3300MiB", projects: ["src"], env: { GOMEMLIMIT: "3300MiB" } }),
-    ...repeat(2, { label: "all three at once", projects: ["src", "scripts", "examples"], env: {} }),
+    ...repeat(2, { label: "src alone", projects: ["src"], env: {} }),
+    ...repeat(1, { label: "all three at once", projects: ["src", "scripts", "examples"], env: {} }),
   ];
   for (const { label, projects, env } of variants) {
     let peakAnon = 0;
@@ -95,6 +95,8 @@ function measure(project: string, env: Record<string, string>): Promise<string> 
       ],
       { stdio: "ignore", env: { ...process.env, ...env } },
     );
+    // The kernel must pick this compiler, never the runner, when the job's memory limit is reached.
+    writeFileSync(`/proc/${child.pid}/oom_score_adj`, "1000");
     child.on("close", (code, signal) => resolve(`${project} exit=${code} signal=${signal}`));
   });
 }
