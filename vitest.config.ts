@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import { fileURLToPath, URL } from "node:url";
 import { defineConfig } from "vitest/config";
 import { providerIconsPlugin } from "./web/provider-icons-plugin.ts";
@@ -12,5 +13,6 @@ export default defineConfig({
   test: {
     include: ["src/**/*.test.ts", "scripts/**/*.test.ts", "web/src/**/*.test.ts"],
     setupFiles: ["./vitest.setup.ts"],
+    globalSetup: ["./src/server/storage/mongo/test-global-setup.ts"],
   },
 });

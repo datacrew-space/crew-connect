@@ -57,6 +57,14 @@ export interface ConnectorTransitFileOptions {
   s3?: ConnectorS3Options;
 }
 
+/** Use MongoDB instead of the SQLite database under `dataDir`. */
+export interface ConnectorMongoOptions {
+  /** A `mongodb:` or `mongodb+srv:` URL of a replica set, naming the database in its path. */
+  connectionString: string;
+  poolMax?: number;
+  connectionTimeoutMs?: number;
+}
+
 /** Explicit configuration for one Node.js or Bun runtime. Environment variables are owned by the host. */
 export interface ConnectorRuntimeOptions {
   /** Writable directory for the SQLite database, local transit files and upload staging. */
@@ -78,6 +86,8 @@ export interface ConnectorRuntimeOptions {
   /** Verify /v1 bearer tokens as JWTs against a JWKS endpoint. */
   jwt?: RuntimeJwtConfig;
   postgres?: ConnectorPostgresOptions;
+  /** Not to be set together with `postgres`. */
+  mongo?: ConnectorMongoOptions;
   network?: ProviderNetworkPolicy;
   /** Opt-in admission and result feedback for every provider HTTP transport attempt. */
   providerHttpDispatch?: ProviderHttpDispatchOptions;
@@ -176,10 +186,13 @@ export async function createConnectorRuntime(options: ConnectorRuntimeOptions): 
     logger: options.logger,
     runLimit: options.runLimit ?? DEFAULT_RUN_LIMIT,
   };
+  if (options.postgres && options.mongo) throw new Error("Configure PostgreSQL or MongoDB, not both.");
   const database = await createNodeRuntimeDatabase(
-    options.postgres
-      ? { ...common, backend: "postgresql", ...options.postgres }
-      : { ...common, backend: "sqlite", path: join(dataDir, "connect.sqlite") },
+    options.mongo
+      ? { ...common, backend: "mongodb", ...options.mongo }
+      : options.postgres
+        ? { ...common, backend: "postgresql", ...options.postgres }
+        : { ...common, backend: "sqlite", path: join(dataDir, "connect.sqlite") },
   );
   let closeFiles = (): void => {};
   try {
@@ -224,8 +237,11 @@ export async function createConnectorRuntime(options: ConnectorRuntimeOptions): 
       oauthCloseDelaySeconds,
       oauthResultOrigins,
     });
-    saasCleanup.start();
-    triggerMaintenance.start();
+    // Their timers read stores that a backend without the disabled groups refuses.
+    if (!database.withoutDisabledGroups) {
+      saasCleanup.start();
+      triggerMaintenance.start();
+    }
     const shutdown = new AbortController();
     const pending = new Set<Promise<Response>>();
     let closing: Promise<void> | undefined;

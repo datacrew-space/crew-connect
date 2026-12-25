@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { RuntimeLogger } from "../../core/types.ts";
 import type { ISecretCodec } from "../secrets/secret-codec-core.ts";
 import type { MigrationSource } from "./migration-source.ts";
@@ -31,7 +32,19 @@ interface PostgresOptions extends CommonOptions {
   connectionTimeoutMs?: number;
 }
 
-export type NodeRuntimeDatabaseOptions = SqliteOptions | PostgresOptions;
+interface MongoOptions extends CommonOptions {
+  backend: "mongodb";
+  connectionString: string;
+  poolMax?: number;
+  connectionTimeoutMs?: number;
+}
+
+export type NodeRuntimeDatabaseOptions = SqliteOptions | PostgresOptions | MongoOptions;
+
+/** Which backend `OOMOL_CONNECT_DATABASE_URL` selects. A URL of neither kind is rejected by the PostgreSQL check. */
+export function databaseUrlBackend(connectionString: string): "mongodb" | "postgresql" {
+  return /^\s*mongodb(\+srv)?:/.test(connectionString) ? "mongodb" : "postgresql";
+}
 
 export interface MigratePostgresRuntimeDatabaseOptions {
   connectionString: string;
@@ -46,6 +59,14 @@ export async function createNodeRuntimeDatabase(options: NodeRuntimeDatabaseOpti
   }
 
   const connectionString = options.connectionString.trim();
+  if (options.backend === "mongodb") {
+    // Like pg below, the driver is loaded only when a MongoDB URL selects it.
+    const { MongoRuntimeDatabase } = await import("./mongo/runtime-store.ts");
+    return await MongoRuntimeDatabase.open(connectionString, {
+      ...options,
+      serverSelectionTimeoutMs: options.connectionTimeoutMs,
+    });
+  }
   assertPostgresDatabaseUrl(connectionString);
   // pg is loaded only when OOMOL_CONNECT_DATABASE_URL selects PostgreSQL; the SQLite default never pays for it.
   const { PostgresRuntimeDatabase } = await import("./postgres/runtime-store.ts");
@@ -55,6 +76,10 @@ export async function createNodeRuntimeDatabase(options: NodeRuntimeDatabaseOpti
 /** What `migrate` entry points print without OOMOL_CONNECT_DATABASE_URL: SQLite has no explicit migrate step. */
 export const sqliteMigrationsNotice =
   "SQLite migrations are applied automatically when the local runtime database opens.";
+
+/** What `migrate` entry points print for a MongoDB URL. */
+export const mongoMigrationsNotice =
+  "MongoDB collections and indexes are created when the server starts; there is nothing to migrate.";
 
 /** Validate the URL, open a single-connection pool named open-connector-migrate, apply pending migrations, and close the pool. */
 export async function migratePostgresRuntimeDatabase(options: MigratePostgresRuntimeDatabaseOptions): Promise<void> {
@@ -78,9 +103,11 @@ function assertPostgresDatabaseUrl(value: string): void {
   try {
     protocol = new URL(value).protocol;
   } catch {
-    throw new Error("OOMOL_CONNECT_DATABASE_URL must be a valid PostgreSQL connection URL.");
+    throw new Error("OOMOL_CONNECT_DATABASE_URL must be a valid PostgreSQL or MongoDB connection URL.");
   }
   if (protocol !== "postgres:" && protocol !== "postgresql:") {
-    throw new Error("OOMOL_CONNECT_DATABASE_URL must use the postgres: or postgresql: scheme.");
+    throw new Error(
+      "OOMOL_CONNECT_DATABASE_URL must use the postgres: or postgresql: scheme. MongoDB is selected by mongodb: or mongodb+srv:.",
+    );
   }
 }

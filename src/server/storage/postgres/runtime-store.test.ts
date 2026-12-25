@@ -12,6 +12,7 @@ import { connectionRequestStoreTests } from "../connection-request-store.cases.t
 import { defaultMigrationSource } from "../migration-source.ts";
 import { createNodeRuntimeDatabase, migratePostgresRuntimeDatabase } from "../node-runtime-database.ts";
 import { ownerSeparationTests } from "../owner-separation.cases.ts";
+import { runtimeDatabaseTests } from "../runtime-database.cases.ts";
 import { RuntimeTokenService } from "../runtime-token-service.ts";
 import { saasProjectStoreTests, saasMaintenanceTests } from "../saas-project-store.cases.ts";
 import { triggerStoreTests } from "../trigger-store.cases.ts";
@@ -318,6 +319,7 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
 
   connectionRequestStoreTests(() => database);
   ownerSeparationTests(() => database, 5);
+  runtimeDatabaseTests((options) => PostgresRuntimeDatabase.open(testServer.url, options));
   triggerStoreTests(() => database);
 
   it("rotates the key for same-named connections of two owners without crossing them", async () => {

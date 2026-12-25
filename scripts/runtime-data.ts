@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -5,7 +6,9 @@ import { logger } from "../src/server/logger.ts";
 import { createSecretCodec } from "../src/server/secrets/secret-codec.ts";
 import {
   createNodeRuntimeDatabase,
+  databaseUrlBackend,
   migratePostgresRuntimeDatabase,
+  mongoMigrationsNotice,
   sqliteMigrationsNotice,
 } from "../src/server/storage/node-runtime-database.ts";
 
@@ -50,10 +53,13 @@ if (command === "migrate") {
 }
 
 const databaseUrl = process.env.OOMOL_CONNECT_DATABASE_URL?.trim();
+const backend = databaseUrl ? databaseUrlBackend(databaseUrl) : "sqlite";
 const dataDir = resolve(options["data-dir"] ?? process.env.OOMOL_CONNECT_DATA_DIR ?? join(process.cwd(), "data"));
 const databasePath = join(dataDir, "connect.sqlite");
 if (command === "migrate") {
-  if (!databaseUrl) {
+  if (backend === "mongodb") {
+    console.log(mongoMigrationsNotice);
+  } else if (!databaseUrl) {
     console.log(sqliteMigrationsNotice);
   } else {
     await migratePostgresRuntimeDatabase({
@@ -69,7 +75,7 @@ if (command === "migrate") {
   }
   const database = databaseUrl
     ? await createNodeRuntimeDatabase({
-        backend: "postgresql",
+        backend: databaseUrlBackend(databaseUrl),
         connectionString: databaseUrl,
         secretCodec,
         poolMax: readPositiveIntegerEnv("OOMOL_CONNECT_DATABASE_POOL_MAX", 10),
@@ -80,7 +86,9 @@ if (command === "migrate") {
         path: databasePath,
         secretCodec,
       });
-  const target = databaseUrl ? "the PostgreSQL runtime database" : databasePath;
+  const target = databaseUrl
+    ? `the ${backend === "mongodb" ? "MongoDB" : "PostgreSQL"} runtime database`
+    : databasePath;
   try {
     if (command === "rotate-key") {
       await database.rotateSecretCodec(createSecretCodec(options.plain ? undefined : nextEncryptionKey));
@@ -116,7 +124,7 @@ function printUsageAndExit(): never {
 
 Stop all runtime replicas before reset, reset-instance, or rotate-key. These commands do not operate on D1.
 reset preserves the instance identity; reset-instance removes only SaaS data and changes the identity without contacting SaaS.
-Set OOMOL_CONNECT_DATABASE_URL to migrate or maintain a PostgreSQL runtime database.
+Set OOMOL_CONNECT_DATABASE_URL to migrate or maintain a PostgreSQL or MongoDB runtime database.
 Set OOMOL_CONNECT_ENCRYPTION_KEY to read/write encrypted runtime credential records.
 Set OOMOL_CONNECT_NEW_ENCRYPTION_KEY when rotating to a new encryption key.`);
   process.exit(1);

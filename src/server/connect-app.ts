@@ -90,11 +90,16 @@ export async function createConnectApp(options: ConnectAppOptions): Promise<Conn
     store: options.runtimeDatabase.marketplaceStore,
     secretCodec: options.secretCodec,
   });
-  await withRuntimeExecution(
-    { network, providerHttpDispatch: options.providerHttpDispatch },
-    { operation: "runtime" },
-    () => marketplace.initialize(),
-  );
+  // A backend without the disabled groups' stores gets none of their services on a served path.
+  const disabledGroups = !options.runtimeDatabase.withoutDisabledGroups;
+  const servedMarketplace = disabledGroups ? marketplace : undefined;
+  if (disabledGroups) {
+    await withRuntimeExecution(
+      { network, providerHttpDispatch: options.providerHttpDispatch },
+      { operation: "runtime" },
+      () => marketplace.initialize(),
+    );
+  }
   const runtimeTokens = new RuntimeTokenService(options.runtimeDatabase.runtimeTokenStore, options.logger);
   const hasStoredRuntimeTokens = async (): Promise<boolean> => (await runtimeTokens.listTokens()).length > 0;
   const allowedCustomOAuth = new Set(options.allowedCustomOAuth);
@@ -113,7 +118,7 @@ export async function createConnectApp(options: ConnectAppOptions): Promise<Conn
     providerLoader: options.providerLoader,
     store: options.runtimeDatabase.connectionStore,
     logger: options.logger,
-    marketplace,
+    marketplace: servedMarketplace,
   });
   const actions = new ActionRunner({
     network,
@@ -122,10 +127,10 @@ export async function createConnectApp(options: ConnectAppOptions): Promise<Conn
     providerLoader: options.providerLoader,
     connections,
     runs: options.runtimeDatabase.runLogStore,
-    saas,
+    saas: disabledGroups ? saas : undefined,
     transitFiles: options.transitFiles,
     logger: options.logger,
-    marketplace,
+    marketplace: servedMarketplace,
   });
 
   const triggers = new TriggerRunner({
@@ -173,7 +178,7 @@ export async function createConnectApp(options: ConnectAppOptions): Promise<Conn
         requests: options.runtimeDatabase.connectionRequestStore,
         secretCodec: options.secretCodec,
         isCustomClientConfigAllowed,
-        saasOAuth,
+        saasOAuth: disabledGroups ? saasOAuth : undefined,
       }),
       actions,
       triggers,
@@ -196,10 +201,10 @@ export async function createConnectApp(options: ConnectAppOptions): Promise<Conn
       },
       actionPolicy: options.actionPolicy,
       logger: options.logger,
-      marketplace,
-      saas,
-      saasProject,
-      saasOAuth,
+      marketplace: servedMarketplace,
+      saas: disabledGroups ? saas : undefined,
+      saasProject: disabledGroups ? saasProject : undefined,
+      saasOAuth: disabledGroups ? saasOAuth : undefined,
       compressApiResponses: options.compressApiResponses,
       serveDocumentation: options.serveDocumentation,
       oauthCloseDelaySeconds: options.oauthCloseDelaySeconds,

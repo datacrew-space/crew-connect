@@ -1,0 +1,388 @@
+// Added for crew-connect. See NOTICE.md.
+import type { IConnectionStore } from "../../../connection-store.ts";
+import type { TokenPolicy } from "../../../core/action-policy.ts";
+import type { RuntimeLogger } from "../../../core/types.ts";
+import type { IMarketplaceStore } from "../../../marketplace/marketplace-service.ts";
+import type { IOAuthClientConfigStore, OAuthClientConfig } from "../../../oauth/oauth-client-config-service.ts";
+import type { IOAuthStateStore } from "../../../oauth/oauth-flow-service.ts";
+import type { OwnerId } from "../../../owner.ts";
+import type { TriggerStore } from "../../../triggers/store.ts";
+import type { ISecretCodec } from "../../secrets/secret-codec-core.ts";
+import type { IConnectionRequestStore } from "../connection-request-store.ts";
+import type {
+  CompleteIdempotencyInput,
+  IdempotencyClaimInput,
+  IdempotencyClaimResult,
+  IIdempotencyStore,
+} from "../idempotency-store.ts";
+import type { RuntimeDatabase } from "../runtime-database.ts";
+import type { IRuntimePolicyStore, RuntimePolicyRecord } from "../runtime-policy-store.ts";
+import type { IRunLogStore, RunLog, RunLogListInput, RunLogPage, RunLogWriteResult } from "../runtime-store.ts";
+import type { IRuntimeTokenStore, RuntimeTokenRecord } from "../runtime-token-service.ts";
+import type { ISaasProjectStore } from "../saas-project-store.ts";
+import type { IdempotencyDocument, MongoTimeouts, RunDocument, RuntimeTokenDocument } from "./client.ts";
+import type { ClientSession, Collection, Document, Filter } from "mongodb";
+
+import { MongoError } from "mongodb";
+import { parseRuntimeActionHttpResult } from "../../api/runtime-api.ts";
+import { PlainTextSecretCodec } from "../../secrets/secret-codec-core.ts";
+import { parseJson, readRunLogRow, readRuntimePolicyRow, readRuntimeTokenRow } from "../runtime-sql.ts";
+import { decodeRunLogCursor, DEFAULT_RUN_LIMIT, encodeRunLogCursor } from "../runtime-store.ts";
+import { isDuplicateKey, MongoSession, text } from "./client.ts";
+import { createMongoConnectionRequestStore } from "./connection-request-store.ts";
+import { MongoConnectionStore } from "./connection-store.ts";
+import { refusingStore } from "./disabled-stores.ts";
+import { MongoOAuthStateStore } from "./oauth-state-store.ts";
+
+export interface MongoRuntimeDatabaseOptions extends MongoTimeouts {
+  logger?: RuntimeLogger;
+  runLimit?: number;
+  secretCodec?: ISecretCodec;
+}
+
+export class MongoRuntimeDatabase implements RuntimeDatabase {
+  readonly withoutDisabledGroups = true;
+  readonly saasProjectStore: ISaasProjectStore = refusingStore("saasProjectStore");
+  readonly triggerStore: TriggerStore = refusingStore("triggerStore");
+  readonly marketplaceStore: IMarketplaceStore = refusingStore("marketplaceStore");
+  readonly connectionRequestStore: IConnectionRequestStore;
+  readonly connectionStore: IConnectionStore;
+  readonly oauthClientConfigStore: IOAuthClientConfigStore;
+  readonly oauthStateStore: IOAuthStateStore;
+  readonly runtimeTokenStore: IRuntimeTokenStore;
+  readonly runtimePolicyStore: IRuntimePolicyStore;
+  readonly runLogStore: IRunLogStore;
+  readonly idempotencyStore: IIdempotencyStore;
+
+  private readonly mongo: MongoSession;
+  private readonly secretCodec: ISecretCodec;
+
+  private constructor(mongo: MongoSession, options: MongoRuntimeDatabaseOptions) {
+    const codec = options.secretCodec ?? new PlainTextSecretCodec();
+    this.mongo = mongo;
+    this.secretCodec = codec;
+    this.connectionStore = new MongoConnectionStore(mongo, codec);
+    this.connectionRequestStore = createMongoConnectionRequestStore(mongo, codec);
+    this.oauthStateStore = new MongoOAuthStateStore(mongo, codec);
+    this.oauthClientConfigStore = new MongoOAuthClientConfigStore(mongo, codec);
+    this.runtimeTokenStore = new MongoRuntimeTokenStore(mongo.collections.tokens);
+    this.runtimePolicyStore = new MongoRuntimePolicyStore(mongo);
+    this.runLogStore = new MongoRunLogStore(mongo.collections.runs, options.runLimit ?? DEFAULT_RUN_LIMIT);
+    this.idempotencyStore = new MongoIdempotencyStore(mongo.collections.idempotency, codec);
+  }
+
+  static async open(url: string, options: MongoRuntimeDatabaseOptions = {}): Promise<MongoRuntimeDatabase> {
+    const mongo = await MongoSession.connect(url, options);
+    try {
+      await mongo.prepare();
+    } catch (error) {
+      await mongo.close();
+      throw error;
+    }
+    return new MongoRuntimeDatabase(mongo, options);
+  }
+
+  async close(): Promise<void> {
+    await this.mongo.close();
+  }
+
+  async resetRuntimeData(): Promise<void> {
+    const c = this.mongo.collections;
+    const emptied: Collection<Document>[] = [
+      c.connections,
+      c.clientConfigs,
+      c.states,
+      c.requests,
+      c.tokens,
+      c.policy,
+      c.runs,
+      c.idempotency,
+    ] as unknown as Collection<Document>[];
+    const generation = crypto.randomUUID();
+    await this.mongo.transaction(async (session) => {
+      await c.retirements.updateMany({}, { $set: { generation } }, { session });
+      for (const collection of emptied) await collection.deleteMany({}, { session });
+    });
+  }
+
+  /**
+   * Re-encrypt every stored secret in one transaction: all move to the new key or none do. Stop other servers
+   * first, since a running one keeps writing with the old key.
+   */
+  async rotateSecretCodec(nextSecretCodec: ISecretCodec): Promise<void> {
+    const c = this.mongo.collections;
+    await this.mongo.transaction(async (session) => {
+      await this.reencrypt(c.connections, "value", nextSecretCodec, session);
+      await this.reencrypt(c.clientConfigs, "value", nextSecretCodec, session);
+      await this.reencrypt(c.states, "value", nextSecretCodec, session);
+      await this.reencrypt(c.requests, "value", nextSecretCodec, session);
+      await this.reencrypt(c.idempotency, "response_value", nextSecretCodec, session);
+    });
+  }
+
+  private async reencrypt<T extends Document>(
+    collection: Collection<T>,
+    field: string,
+    next: ISecretCodec,
+    session: ClientSession,
+  ): Promise<void> {
+    const documents = collection as unknown as Collection<Document>;
+    const rows = await documents.find({ [field]: { $type: "string" } }, { session }).toArray();
+    for (const row of rows) {
+      const value = await next.encode(await this.secretCodec.decode(row[field] as string));
+      await documents.updateOne({ _id: row._id }, { $set: { [field]: value } }, { session });
+    }
+  }
+}
+
+class MongoOAuthClientConfigStore implements IOAuthClientConfigStore {
+  private readonly mongo: MongoSession;
+  private readonly secretCodec: ISecretCodec;
+
+  constructor(mongo: MongoSession, secretCodec: ISecretCodec) {
+    this.mongo = mongo;
+    this.secretCodec = secretCodec;
+  }
+
+  async get(service: string): Promise<OAuthClientConfig | undefined> {
+    const row = await this.mongo.collections.clientConfigs.findOne({ _id: text(service) });
+    return row ? parseJson<OAuthClientConfig>(await this.secretCodec.decode(row.value)) : undefined;
+  }
+
+  async set(config: OAuthClientConfig): Promise<void> {
+    const value = await this.secretCodec.encode(JSON.stringify(config));
+    await this.mongo.collections.clientConfigs.updateOne(
+      { _id: text(config.service) },
+      { $set: { value, updated_at: new Date().toISOString() } },
+      { upsert: true },
+    );
+  }
+
+  async delete(service: string): Promise<void> {
+    await this.mongo.collections.clientConfigs.deleteOne({ _id: text(service) });
+  }
+
+  async list(): Promise<OAuthClientConfig[]> {
+    const rows = await this.mongo.collections.clientConfigs.find().sort({ _id: 1 }).toArray();
+    return Promise.all(rows.map(async (row) => parseJson<OAuthClientConfig>(await this.secretCodec.decode(row.value))));
+  }
+}
+
+class MongoRuntimeTokenStore implements IRuntimeTokenStore {
+  private readonly tokens: Collection<RuntimeTokenDocument>;
+
+  constructor(tokens: Collection<RuntimeTokenDocument>) {
+    this.tokens = tokens;
+  }
+
+  async add(record: RuntimeTokenRecord): Promise<void> {
+    await this.tokens.insertOne({
+      _id: text(record.id),
+      id: record.id,
+      owner: text(record.owner),
+      name: record.name,
+      token_hash: text(record.tokenHash),
+      ...policyFields(record),
+      created_at: record.createdAt,
+      last_used_at: record.lastUsedAt ?? null,
+    });
+  }
+
+  async list(): Promise<RuntimeTokenRecord[]> {
+    const rows = await this.tokens.find().sort({ created_at: -1, _id: -1 }).toArray();
+    return rows.map((row) => readRuntimeTokenRow({ ...row }));
+  }
+
+  async findByHash(tokenHash: string): Promise<RuntimeTokenRecord | undefined> {
+    const row = await this.tokens.findOne({ token_hash: text(tokenHash) });
+    return row ? readRuntimeTokenRow({ ...row }) : undefined;
+  }
+
+  async updatePolicy(id: string, policy: TokenPolicy): Promise<RuntimeTokenRecord | undefined> {
+    const row = await this.tokens.findOneAndUpdate(
+      { _id: text(id) },
+      { $set: policyFields(policy) },
+      { returnDocument: "after" },
+    );
+    return row ? readRuntimeTokenRow({ ...row }) : undefined;
+  }
+
+  async revoke(id: string): Promise<boolean> {
+    const result = await this.tokens.deleteOne({ _id: text(id) });
+    return result.deletedCount > 0;
+  }
+
+  async markUsed(id: string, usedAt: string): Promise<void> {
+    await this.tokens.updateOne({ _id: text(id) }, { $set: { last_used_at: usedAt } });
+  }
+}
+
+function policyFields(
+  policy: TokenPolicy,
+): Pick<
+  RuntimeTokenDocument,
+  "allowed_actions" | "blocked_actions" | "allowed_proxies" | "allowed_connections" | "allowed_triggers"
+> {
+  return {
+    allowed_actions: JSON.stringify(policy.allowedActions),
+    blocked_actions: JSON.stringify(policy.blockedActions),
+    allowed_proxies: JSON.stringify(policy.allowedProxies),
+    allowed_connections: JSON.stringify(policy.allowedConnections ?? []),
+    allowed_triggers: JSON.stringify(policy.allowedTriggers ?? []),
+  };
+}
+
+class MongoRuntimePolicyStore implements IRuntimePolicyStore {
+  private readonly mongo: MongoSession;
+
+  constructor(mongo: MongoSession) {
+    this.mongo = mongo;
+  }
+
+  async get(): Promise<RuntimePolicyRecord | undefined> {
+    const row = await this.mongo.collections.policy.findOne({ _id: "policy" });
+    return row ? readRuntimePolicyRow({ ...row }) : undefined;
+  }
+
+  async set(record: RuntimePolicyRecord): Promise<void> {
+    await this.mongo.collections.policy.updateOne(
+      { _id: "policy" },
+      { $set: { value: JSON.stringify(record.rules), updated_at: record.updatedAt } },
+      { upsert: true },
+    );
+  }
+}
+
+const claimAttempts = 5;
+
+class MongoIdempotencyStore implements IIdempotencyStore {
+  private readonly records: Collection<IdempotencyDocument>;
+  private readonly secretCodec: ISecretCodec;
+
+  constructor(records: Collection<IdempotencyDocument>, secretCodec: ISecretCodec) {
+    this.records = records;
+    this.secretCodec = secretCodec;
+  }
+
+  /** The unique index picks the one winner. A transaction cannot, because a duplicate key aborts it. */
+  async claim(input: IdempotencyClaimInput): Promise<IdempotencyClaimResult> {
+    const key = { owner: text(input.owner), key_hash: text(input.keyHash) };
+    await this.records.deleteMany({ expires_at: { $lte: text(input.now) } });
+    for (let attempt = 0; attempt < claimAttempts; attempt++) {
+      try {
+        await this.records.insertOne({
+          ...key,
+          claim_id: input.claimId,
+          request_hash: input.requestHash,
+          state: "in_progress",
+          response_value: null,
+          created_at: input.now,
+          expires_at: input.expiresAt,
+        });
+        return { kind: "acquired" };
+      } catch (error) {
+        if (!isDuplicateKey(error)) throw error;
+      }
+      const existing = await this.records.findOne(key);
+      // Removed between the insert and the read: claim it again.
+      if (!existing) continue;
+      if (existing.request_hash !== input.requestHash) return { kind: "conflict" };
+      if (existing.state === "in_progress" || existing.response_value === null) return { kind: "in_progress" };
+      return {
+        kind: "completed",
+        response: parseRuntimeActionHttpResult(parseJson(await this.secretCodec.decode(existing.response_value))),
+      };
+    }
+    throw new Error("The idempotency key changed too often to be claimed.");
+  }
+
+  async complete(input: CompleteIdempotencyInput): Promise<boolean> {
+    const value = await this.secretCodec.encode(JSON.stringify(input.response));
+    const result = await this.records.updateOne(
+      {
+        owner: text(input.owner),
+        key_hash: text(input.keyHash),
+        claim_id: text(input.claimId),
+        request_hash: text(input.requestHash),
+        state: "in_progress",
+      },
+      { $set: { state: "completed", response_value: value, expires_at: input.expiresAt } },
+    );
+    return result.matchedCount > 0;
+  }
+}
+
+class MongoRunLogStore implements IRunLogStore {
+  private readonly runs: Collection<RunDocument>;
+  private readonly limit: number;
+
+  constructor(runs: Collection<RunDocument>, limit: number) {
+    this.runs = runs;
+    this.limit = limit;
+  }
+
+  async add(run: RunLog): Promise<RunLogWriteResult> {
+    const owner = text(run.owner);
+    await this.runs.updateOne(
+      // An id another owner holds matches nothing here, so the insert fails on `_id` instead of overwriting.
+      { _id: text(run.id), owner },
+      {
+        $set: {
+          service: run.service,
+          action_id: run.actionId,
+          caller: run.caller,
+          started_at: run.startedAt,
+          completed_at: run.completedAt,
+          ok: run.ok,
+          value: JSON.stringify(run),
+        },
+      },
+      { upsert: true },
+    );
+
+    try {
+      const excess = await this.runs
+        .find({ owner }, { projection: { _id: 1 } })
+        .sort({ started_at: -1, _id: -1 })
+        .skip(this.limit)
+        .toArray();
+      if (excess.length) await this.runs.deleteMany({ owner, _id: { $in: excess.map((row) => row._id) } });
+      return { retentionApplied: true };
+    } catch (error) {
+      if (!(error instanceof MongoError)) throw error;
+      return { retentionApplied: false };
+    }
+  }
+
+  async get(owner: OwnerId, id: string): Promise<RunLog | undefined> {
+    const row = await this.runs.findOne({ _id: text(id), owner: text(owner) });
+    return row ? readRunLogRow({ ...row }) : undefined;
+  }
+
+  async list(owner: OwnerId, input: RunLogListInput = {}): Promise<RunLogPage> {
+    const limit = Math.max(1, Math.min(input.limit ?? this.limit, this.limit));
+    const cursor = decodeRunLogCursor(input.cursor);
+    const filter: Filter<RunDocument> = { owner: text(owner) };
+    if (cursor) {
+      filter.$or = [
+        { started_at: { $lt: cursor.startedAt } },
+        { started_at: cursor.startedAt, _id: { $lt: cursor.id } },
+      ];
+    }
+    if (input.service) filter.service = text(input.service);
+    if (input.actionId) filter.action_id = text(input.actionId);
+    if (input.caller) filter.caller = text(input.caller);
+    if (input.ok !== undefined) filter.ok = input.ok === true;
+
+    const rows = await this.runs
+      .find(filter)
+      .sort({ started_at: -1, _id: -1 })
+      .limit(limit + 1)
+      .toArray();
+    const items = rows.slice(0, limit).map((row) => readRunLogRow({ ...row }));
+    return {
+      items,
+      nextCursor: rows.length > limit && items.length > 0 ? encodeRunLogCursor(items[items.length - 1]) : undefined,
+    };
+  }
+}

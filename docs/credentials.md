@@ -1,7 +1,7 @@
 # Credentials And Runtime Storage
 
 The Node runtime stores connections, OAuth client configuration, pending OAuth states, runtime
-tokens, recent run logs, and HTTP Action idempotency claims and responses in SQLite or PostgreSQL.
+tokens, recent run logs, and HTTP Action idempotency claims and responses in SQLite, PostgreSQL or MongoDB.
 The Cloudflare Workers runtime stores the same runtime records in D1 and temporary transit files in
 R2.
 
@@ -13,7 +13,7 @@ By default the database lives at:
 
 Set `OOMOL_CONNECT_DATA_DIR` to use another directory. The Docker image defaults this to
 `/app/data`, which is intended to be mounted as a volume. Set `OOMOL_CONNECT_DATABASE_URL` to use a
-PostgreSQL database instead; see [configuration](configuration.md#runtime-database).
+PostgreSQL or MongoDB database instead; see [configuration](configuration.md#runtime-database).
 
 - `no_auth` providers are available as virtual connections and do not store secrets.
 - `api_key` and `custom_credential` providers store their local secrets in the selected runtime database.
@@ -51,7 +51,7 @@ stored by OpenConnector; if it is lost, encrypted records cannot be recovered.
 
 The server refuses to start without `OOMOL_CONNECT_ENCRYPTION_KEY`. Records written without a key by an
 earlier installation are plaintext. Action responses may contain sensitive provider data, so treat
-`connect.sqlite`, PostgreSQL, or D1 as a sensitive data store even after a response is no longer eligible
+`connect.sqlite`, PostgreSQL, MongoDB, or D1 as a sensitive data store even after a response is no longer eligible
 for replay.
 
 Completed idempotent Action responses remain eligible for replay for 24 hours. Expired idempotency
@@ -334,7 +334,7 @@ curl -s -X POST http://localhost:3000/api/runtime-tokens \
 
 ## Reset And Key Rotation
 
-Reset Node runtime data in the selected SQLite or PostgreSQL database:
+Reset Node runtime data in the selected SQLite, PostgreSQL or MongoDB database:
 
 ```bash
 npm run runtime:data -- reset --yes
@@ -359,10 +359,11 @@ For PostgreSQL, set `OOMOL_CONNECT_DATABASE_URL` on the reset or rotate command.
 already be initialized with `npm run runtime:migrate`. Key rotation re-encodes stored credentials,
 OAuth client configuration, pending OAuth state, and completed idempotent Action response payloads.
 Idempotency key hashes, request fingerprints, claim state, and timestamps remain unencrypted
-metadata. Pause all Node runtime instances before resetting data or rotating a PostgreSQL encryption
-key.
+metadata. Pause all Node runtime instances before resetting data or rotating a PostgreSQL or MongoDB
+encryption key. For MongoDB, set `OOMOL_CONNECT_DATABASE_URL` in the same way; there is no schema to
+initialize first.
 
-`runtime:data` supports the Node SQLite and PostgreSQL backends. For Cloudflare, back up and restore
+`runtime:data` supports the Node SQLite, PostgreSQL and MongoDB backends. For Cloudflare, back up and restore
 D1/R2 directly with Cloudflare tooling.
 
 ## OAuth Token Refresh
