@@ -1,6 +1,6 @@
 // Temporary: measures the CI runner. Removed before this pull request is ready.
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { availableParallelism, cpus, freemem, loadavg, totalmem } from "node:os";
 
 function read(path: string): string {
@@ -35,46 +35,66 @@ export async function measureCompilers(): Promise<void> {
     return;
   }
 
-  const variants: [string, string[][]][] = [
-    ["src", [["src"]]],
-    ["scripts", [["scripts"]]],
-    ["examples", [["examples"]]],
-    ["src checkers=2", [["src", "--checkers", "2"]]],
-    ["src checkers=1", [["src", "--checkers", "1"]]],
-    ["src singleThreaded", [["src", "--singleThreaded"]]],
-    ["all three at once", [["src"], ["scripts"], ["examples"]]],
+  const variants: Variant[] = [
+    ...repeat(3, { label: "src alone", projects: ["src"], env: {} }),
+    ...repeat(3, { label: "src GOMEMLIMIT=3000MiB", projects: ["src"], env: { GOMEMLIMIT: "3000MiB" } }),
+    ...repeat(2, { label: "src GOMEMLIMIT=3300MiB", projects: ["src"], env: { GOMEMLIMIT: "3300MiB" } }),
+    ...repeat(2, { label: "all three at once", projects: ["src", "scripts", "examples"], env: {} }),
   ];
-  process.stdout.write(`[diag] memory.stat: ${read("/sys/fs/cgroup/memory.stat")}\n`);
-  for (const [label, compilers] of variants) {
-    let cgroupPeak = 0;
+  for (const { label, projects, env } of variants) {
+    let peakAnon = 0;
     const sample = setInterval(() => {
-      cgroupPeak = Math.max(cgroupPeak, Number(read("/sys/fs/cgroup/memory.current")));
+      const anon = /(?:^|; )anon (\d+)/.exec(read("/sys/fs/cgroup/memory.stat"))?.[1];
+      peakAnon = Math.max(peakAnon, Number(anon ?? 0));
     }, 20);
+    const before = events();
     const started = Date.now();
-    const results = await Promise.all(compilers.map(([project, ...flags]) => measure(project!, flags)));
+    const results = await Promise.all(projects.map((project) => measure(project, env)));
     clearInterval(sample);
+    const after = events();
     process.stdout.write(
-      `[diag] ${label}: ${results.join(" | ")} cgroupPeak=${Math.round(cgroupPeak / 2 ** 20)}MiB ` +
-        `ms=${Date.now() - started} events=${read("/sys/fs/cgroup/memory.events")}\n`,
+      `[diag] ${label}: ${results.join(" | ")} peakAnon=${Math.round(peakAnon / 2 ** 20)}MiB ` +
+        `ms=${Date.now() - started} oom_kill+=${after.oomKill - before.oomKill} max+=${after.max - before.max}\n`,
     );
   }
 }
 
-function measure(project: string, flags: string[]): Promise<string> {
+interface Variant {
+  label: string;
+  projects: string[];
+  env: Record<string, string>;
+}
+
+function repeat(times: number, variant: Variant): Variant[] {
+  return Array.from({ length: times }, () => variant);
+}
+
+function events(): { max: number; oomKill: number } {
+  const text = read("/sys/fs/cgroup/memory.events");
+  return {
+    max: Number(/(?:^|; )max (\d+)/.exec(text)?.[1]),
+    oomKill: Number(/oom_kill (\d+)/.exec(text)?.[1]),
+  };
+}
+
+function measure(project: string, env: Record<string, string>): Promise<string> {
+  const buildInfo = `.tmp/diag-${project}.tsbuildinfo`;
+  rmSync(buildInfo, { force: true });
   return new Promise((resolve) => {
     const child = spawn(
       process.execPath,
-      ["node_modules/typescript/bin/tsc", "-p", `${project}/tsconfig.json`, "--noEmit", ...flags],
-      { stdio: "ignore" },
+      [
+        "node_modules/typescript/bin/tsc",
+        "-p",
+        `${project}/tsconfig.json`,
+        "--incremental",
+        "--tsBuildInfoFile",
+        buildInfo,
+        "--pretty",
+        "false",
+      ],
+      { stdio: "ignore", env: { ...process.env, ...env } },
     );
-    let peakKib = 0;
-    const sample = setInterval(() => {
-      const value = /VmHWM:\s+(\d+) kB/.exec(read(`/proc/${child.pid}/status`))?.[1];
-      peakKib = Math.max(peakKib, Number(value ?? 0));
-    }, 20);
-    child.on("close", (code, signal) => {
-      clearInterval(sample);
-      resolve(`${project} rss=${Math.round(peakKib / 1024)}MiB exit=${code} signal=${signal}`);
-    });
+    child.on("close", (code, signal) => resolve(`${project} exit=${code} signal=${signal}`));
   });
 }
