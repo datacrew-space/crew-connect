@@ -1,5 +1,6 @@
 // Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ResolvedCredential } from "../../core/types.ts";
+import type { OwnerId } from "../../owner.ts";
 import type { PendingConnectionRequest } from "./connection-request-store.ts";
 import type { RuntimeDatabase } from "./runtime-database.ts";
 
@@ -38,6 +39,37 @@ export function connectionRequestStoreTests(getDatabase: () => RuntimeDatabase):
       const claims = await Promise.all([requests.claim(request.state), requests.claim(request.state)]);
       expect(claims.filter(Boolean)).toHaveLength(1);
       expect(claims.find(Boolean)).toEqual(request);
+    });
+
+    it("retires a pending request on disconnect, and only that owner's", async () => {
+      const { connectionRequestStore: requests, connectionStore: connections } = getDatabase();
+      const service = `service-${crypto.randomUUID()}`;
+      // One request per owner and no second sign-in, so nothing but the disconnect can end either of them.
+      const start = async (owner: OwnerId): Promise<PendingConnectionRequest> => {
+        const request = {
+          ...pending(owner),
+          service,
+          connectionName: "work",
+          retirementGeneration: await connections.getRetirementGeneration(owner, service, "work"),
+        };
+        await requests.create(request);
+        return request;
+      };
+      const mine = await start(parseOwnerId("retiring-owner")!);
+      const theirs = await start(parseOwnerId("other-owner")!);
+
+      await connections.delete(mine.owner, service, "work");
+
+      expect(await requests.get(mine.connectionRequestId, mine.owner)).toMatchObject({
+        status: "failed",
+        errorCode: "connection_retired",
+      });
+      expect(await requests.claim(mine.state)).toBeUndefined();
+      expect(await requests.get(theirs.connectionRequestId, theirs.owner)).toMatchObject({
+        status: "initiated",
+        errorCode: null,
+      });
+      expect(await requests.claim(theirs.state)).toEqual(theirs);
     });
 
     it("rolls back supersession when the new request cannot be saved", async () => {

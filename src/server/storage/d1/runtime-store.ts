@@ -416,12 +416,13 @@ export class D1RunLogStore implements IRunLogStore {
           delete from runs
           where id in (
             select id from runs
+            where owner = ?
             order by started_at desc, id desc
             limit -1 offset ?
           )
         `,
         )
-        .bind(this.limit)
+        .bind(run.owner, this.limit)
         .run();
       return { retentionApplied: true };
     } catch {

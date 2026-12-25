@@ -10,7 +10,12 @@ import {
   idempotencyKeyMaxBytes,
   idempotencyRetentionHours,
 } from "../actions/action-idempotency.ts";
-import { oauthConnectionInput, apiKeyConnectionInput, customConnectionInput } from "./connection-input.ts";
+import {
+  apiKeyConnectionInput,
+  consoleOAuthConnectionInput,
+  customConnectionInput,
+  oauthConnectionInput,
+} from "./connection-input.ts";
 import { policyRequestMaxBytes, policyRuleListMaxItems, policyRuleMaxBytes } from "./policy-input.ts";
 import { ownerHeader } from "./request-owner.ts";
 
@@ -220,26 +225,14 @@ const runtimeConnectionProperties: Record<string, JsonSchema> = {
   ),
 };
 
+type OwnerOperation = [path: string, method: string];
+
 /**
- * Build OpenAPI docs from the generated catalog.
- *
- * The action catalog remains the source of truth for provider-specific input
- * and output schemas. The default document stays compact and exposes one
- * generic run creation route. Pass `action` to embed one concrete action schema for
- * tool importers that need a small strongly typed OpenAPI document.
+ * Operations that read or change one owner's records and accept the administrator token, which names the owner in
+ * the header. A stored runtime token carries its own.
  */
-/**
- * Operations that read or change one owner's records. Stored runtime tokens carry their owner; every other
- * credential has to be an administrator naming one in the header.
- */
-const ownerOperations: [path: string, method: string][] = [
-  ["/v1/actions/search", "get"],
+const administratorOwnerOperations: OwnerOperation[] = [
   ["/v1/actions/{actionId}", "post"],
-  ["/v1/proxy/{service}", "post"],
-  ["/v1/apps", "get"],
-  ["/v1/apps/authenticated", "get"],
-  ["/v1/apps/services/{service}", "get"],
-  ["/mcp", "post"],
   ["/v1/connections", "get"],
   ["/v1/connections/by-id/{appId}", "get"],
   ["/v1/connection-requests/{connectionRequestId}", "get"],
@@ -249,8 +242,6 @@ const ownerOperations: [path: string, method: string][] = [
   ["/v1/connections/by-id/{appId}/connect", "post"],
   ["/v1/connections/by-id/{appId}/connect/api-key", "post"],
   ["/v1/connections/by-id/{appId}/connect/custom-credential", "post"],
-  ["/v1/providers/microsoft_teams_bot/events/verify", "post"],
-  ["/v1/providers/{service}/triggers/{triggerId}/execute", "post"],
   ["/api/actions/search", "get"],
   ["/api/actions/{actionId}/agent.md", "get"],
   ["/api/runs", "get"],
@@ -259,29 +250,70 @@ const ownerOperations: [path: string, method: string][] = [
   ["/api/connections/{service}", "put"],
   ["/api/connections/{service}", "delete"],
   ["/api/oauth/authorizations", "post"],
+  ["/api/oauth/connection-requests", "post"],
+  ["/api/oauth/connection-requests/{id}/sync", "post"],
   ["/api/runtime-tokens", "post"],
   ["/api/trigger-subscriptions", "get"],
   ["/api/trigger-subscriptions/{id}/cancel", "post"],
   ["/api/trigger-subscriptions/{id}/abandon", "post"],
 ];
 
-const ownerParameter = {
-  name: ownerHeader,
-  in: "header",
-  required: false,
-  schema: { type: "string", pattern: ownerIdPattern.source, maxLength: ownerIdMaxLength },
-  description:
-    "The one owner this request acts for: an opaque permanent owner id. Required from an administrator (400 invalid_input when missing or malformed). Ignored for a stored runtime token, which acts for the owner it was created for. JWT and static runtime tokens have no owner and are refused with 403 connection_owner_required, whatever this header says.",
-};
+/** Operations that act for one owner and refuse the administrator token wherever authentication is configured. */
+const storedTokenOwnerOperations: OwnerOperation[] = [
+  ["/v1/actions/search", "get"],
+  ["/v1/proxy/{service}", "post"],
+  ["/v1/apps", "get"],
+  ["/v1/apps/authenticated", "get"],
+  ["/v1/apps/services/{service}", "get"],
+  ["/mcp", "post"],
+  ["/v1/providers/{service}/triggers/{triggerId}/execute", "post"],
+];
 
-function addOwnerParameter(paths: Record<string, unknown>): void {
-  for (const [path, method] of ownerOperations) {
+/** Operations whose caller holds the event verify token and names the owner itself. */
+const eventVerifierOwnerOperations: OwnerOperation[] = [["/v1/providers/microsoft_teams_bot/events/verify", "post"]];
+
+function ownerParameter(description: string): Record<string, unknown> {
+  return {
+    name: ownerHeader,
+    in: "header",
+    required: false,
+    schema: { type: "string", pattern: ownerIdPattern.source, maxLength: ownerIdMaxLength },
+    description: `The one owner this request acts for: an opaque permanent owner id. ${description}`,
+  };
+}
+
+const administratorOwnerParameter = ownerParameter(
+  "Required from an administrator (400 invalid_input when missing or malformed). Ignored for a stored runtime token, which acts for the owner it was created for. JWT and static runtime tokens have no owner and are refused with 403 connection_owner_required, whatever this header says.",
+);
+
+const storedTokenOwnerParameter = ownerParameter(
+  "A stored runtime token acts for the owner it was created for, and this header is ignored. The administrator token is refused here when authentication is configured. JWT and static runtime tokens have no owner and are refused with connection_owner_required, whatever this header says. The header names the owner only on a host with no authentication configured.",
+);
+
+const eventVerifierOwnerParameter = ownerParameter(
+  "Required from the caller, which authenticates with the event verify token (400 invalid_input when missing or malformed).",
+);
+
+function addOwnerParameter(
+  paths: Record<string, unknown>,
+  operations: OwnerOperation[],
+  parameter: Record<string, unknown>,
+): void {
+  for (const [path, method] of operations) {
     const item = paths[path] as Record<string, { parameters?: unknown[] }> | undefined;
     const operation = item?.[method];
-    if (operation) item[method] = { ...operation, parameters: [...(operation.parameters ?? []), ownerParameter] };
+    if (operation) item[method] = { ...operation, parameters: [...(operation.parameters ?? []), parameter] };
   }
 }
 
+/**
+ * Build OpenAPI docs from the generated catalog.
+ *
+ * The action catalog remains the source of truth for provider-specific input
+ * and output schemas. The default document stays compact and exposes one
+ * generic run creation route. Pass `action` to embed one concrete action schema for
+ * tool importers that need a small strongly typed OpenAPI document.
+ */
 export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): OpenApiDocument {
   const concreteAction = options.action;
   const runPath = createRunPath();
@@ -626,7 +658,9 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
     }),
   };
 
-  addOwnerParameter(paths);
+  addOwnerParameter(paths, administratorOwnerOperations, administratorOwnerParameter);
+  addOwnerParameter(paths, storedTokenOwnerOperations, storedTokenOwnerParameter);
+  addOwnerParameter(paths, eventVerifierOwnerOperations, eventVerifierOwnerParameter);
 
   return {
     openapi: "3.1.0",
@@ -2039,6 +2073,42 @@ function connectionManagementPaths(): Record<string, unknown> {
           "Requires the initiating management principal. An explicit valid administrator Bearer token advances SaaS authorization; cookie-only and unauthenticated local GET requests only read stored results. Console uses same-origin POST /api/oauth/connection-requests/{id}/sync with X-OpenConnector-Request: sync. A consumed callback does not remove the result. Responses use Cache-Control: private, no-store.",
       },
     ),
+  };
+  const consoleResponses = (output: JsonSchema): Record<string, unknown> => ({
+    200: jsonResponse(output),
+    400: jsonResponse({ $ref: "#/components/schemas/ErrorResponse" }),
+    401: jsonResponse(runtimeFailureSchema()),
+    403: jsonResponse(runtimeFailureSchema()),
+    404: jsonResponse({ $ref: "#/components/schemas/ErrorResponse" }),
+  });
+  paths["/api/oauth/connection-requests"] = {
+    post: {
+      tags: ["OAuth"],
+      summary: "Start an OAuth authorization request from the console.",
+      description:
+        "Requires administrator credentials. Pass appId to reconnect that connection; its service and connectionName must match. Poll GET /v1/connection-requests/{connectionRequestId} for the result.",
+      requestBody: {
+        required: true,
+        content: { "application/json": { schema: z.toJSONSchema(consoleOAuthConnectionInput) } },
+      },
+      responses: consoleResponses(start),
+    },
+  };
+  paths["/api/oauth/connection-requests/{id}/sync"] = {
+    post: {
+      tags: ["OAuth"],
+      summary: "Synchronize a SaaS authorization request from the console.",
+      description:
+        "Requires administrator credentials, an Origin header equal to the runtime origin, X-OpenConnector-Request: sync and a JSON content type. SaaS connections are disabled in this fork, so this route answers 404.",
+      parameters: [parameter("id")],
+      requestBody: { required: true, content: { "application/json": { schema: { type: "object" } } } },
+      responses: consoleResponses(
+        jsonSchema.object("The request after synchronization.", {
+          request,
+          returnUri: jsonSchema.optional(jsonSchema.string("Where to send the browser once the request has ended.")),
+        }),
+      ),
+    },
   };
   for (const reconnect of [false, true]) {
     const base = reconnect ? "/v1/connections/by-id/{appId}/connect" : "/v1/connections/{service}/connect";

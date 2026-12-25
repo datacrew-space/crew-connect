@@ -95,8 +95,9 @@ Which owner a request acts for:
 
 Another owner's record answers exactly as one that does not exist. A sign-in callback writes only to the owner
 stored with the pending sign-in, and `Idempotency-Key` values are separate for each owner. OAuth client settings
-and the runtime policy stay global and administrator-only. Run retention is also global, so a busy owner's runs
-can push out another owner's older runs.
+and the runtime policy stay global and administrator-only. Run retention applies to each owner separately: the
+newest `OOMOL_CONNECT_RUN_LIMIT` runs (5,000 by default) of every owner are kept, and one owner's runs never push
+out another's. The run table can therefore hold up to that many rows for each owner.
 
 Records written before owners existed belong to the reserved owner `local-admin`; name it to reach them. The
 database migration is one-way, so back up the database before upgrading.

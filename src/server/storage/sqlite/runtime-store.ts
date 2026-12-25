@@ -551,12 +551,13 @@ export class SqliteRunLogStore implements IRunLogStore {
           delete from runs
           where id in (
             select id from runs
+            where owner = ?
             order by started_at desc, id desc
             limit -1 offset ?
           )
         `,
         )
-        .run(this.limit);
+        .run(run.owner, this.limit);
       return { retentionApplied: true };
     } catch {
       return { retentionApplied: false };

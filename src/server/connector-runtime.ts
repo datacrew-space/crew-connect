@@ -86,7 +86,7 @@ export interface ConnectorRuntimeOptions {
   /** Services, or `*`, whose connections may carry their own OAuth client instead of the configured one. */
   allowedCustomOAuth?: string[];
   transitFiles?: ConnectorTransitFileOptions;
-  /** Maximum number of recent action run records to retain. */
+  /** Maximum number of recent action run records to retain for each owner. */
   runLimit?: number;
   /** Read action JSON schemas from the catalog files on demand instead of holding them in memory. Defaults to true. */
   lazySchemas?: boolean;

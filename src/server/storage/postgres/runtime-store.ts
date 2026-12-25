@@ -579,11 +579,12 @@ class PostgresRunLogStore implements IRunLogStore {
           delete from runs
           where id in (
             select id from runs
+            where owner = $1
             order by started_at desc, id desc
-            offset $1
+            offset $2
           )
         `,
-        [this.limit],
+        [run.owner, this.limit],
       );
       return { retentionApplied: true };
     } catch {

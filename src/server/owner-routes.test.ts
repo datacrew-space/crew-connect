@@ -142,9 +142,9 @@ class World {
     this.tokenB = tokenB;
   }
 
-  static async create(options: { mountDisabledRoutes?: boolean } = {}): Promise<World> {
+  static async create(options: { mountDisabledRoutes?: boolean; runLimit?: number } = {}): Promise<World> {
     const secretCodec = new AesGcmSecretCodec("storage-key");
-    const database = new SqliteRuntimeDatabase(":memory:", { secretCodec });
+    const database = new SqliteRuntimeDatabase(":memory:", { secretCodec, runLimit: options.runLimit });
     databases.push(database);
     const { app } = await createConnectApp({
       catalog: createCatalogStore(providers, {
@@ -461,23 +461,77 @@ const disabledElsewhere: Record<string, string> = {
 
 const servedRoutes = [...routeClasses].filter(([, routeClass]) => routeClass !== "disabled").map(([route]) => route);
 
+/** Every route that reads an owner, served or not. */
+const ownerRoutes = [
+  ...Object.keys(probes),
+  // Exempt from probing because the token tests cover it, but it takes an owner.
+  "POST /api/runtime-tokens",
+  ...disabledProbes,
+  // Disabled and tested on their own below; each still reads an owner.
+  "POST /v1/providers/:service/triggers/:triggerId/execute",
+  "POST /v1/providers/microsoft_teams_bot/events/verify",
+];
+
+type OpenApiPaths = Record<string, Record<string, { parameters?: { name: string; description: string }[] }>>;
+
+/** The owner header's description on one route's operation, or undefined when it is not documented there. */
+function ownerDescription(document: ReturnType<typeof createOpenApiDocument>, route: string): string | undefined {
+  const [method, path] = route.split(" ") as [string, string];
+  const operation = (document.paths as OpenApiPaths)[path.replaceAll(/:(\w+)/g, "{$1}")]?.[method.toLowerCase()];
+  return operation?.parameters?.find((parameter) => parameter.name === ownerHeader)?.description;
+}
+
+function takesOwner(document: ReturnType<typeof createOpenApiDocument>, route: string): boolean {
+  return ownerDescription(document, route) !== undefined;
+}
+
 describe("owner separation over HTTP and MCP", () => {
   it("probes or exempts every served route", () => {
     expect([...Object.keys(probes), ...Object.keys(exempt)].sort()).toEqual([...servedRoutes].sort());
   });
 
-  it("documents the owner header on every probed operation and on no exempt one", () => {
-    const paths = createOpenApiDocument().paths as Record<string, Record<string, { parameters?: { name: string }[] }>>;
-    const takesOwner = (route: string): boolean | undefined => {
-      const [method, path] = route.split(" ") as [string, string];
-      const operation = paths[path.replaceAll(/:(\w+)/g, "{$1}")]?.[method.toLowerCase()];
-      return operation && (operation.parameters ?? []).some((parameter) => parameter.name === ownerHeader);
-    };
+  it("documents the owner header on every operation that reads an owner and on no exempt one", () => {
+    expect(ownerRoutes.filter((route) => !takesOwner(createOpenApiDocument(), route))).toEqual([]);
+    expect(
+      Object.keys(exempt).filter((route) => !ownerRoutes.includes(route) && takesOwner(createOpenApiDocument(), route)),
+    ).toEqual([]);
+  });
 
-    // POST /api/runtime-tokens is exempt from probing because the token tests cover it, but it takes an owner.
-    const probed = [...Object.keys(probes), "POST /api/runtime-tokens"];
-    expect(probed.filter((route) => takesOwner(route) === false)).toEqual([]);
-    expect(Object.keys(exempt).filter((route) => !probed.includes(route) && takesOwner(route))).toEqual([]);
+  it("tells an administrator to send the owner header only where the admin token is accepted", async () => {
+    const world = await World.create({ mountDisabledRoutes: true });
+    const document = createOpenApiDocument();
+    const wrong: string[] = [];
+    let refused = 0;
+    for (const route of ownerRoutes) {
+      const [method, path] = route.split(" ") as [string, string];
+      const reply = await world.admin(ownerA, method, path.replaceAll(/:\w+/g, "example"), {
+        body: method === "GET" ? undefined : {},
+      });
+      if (reply.status !== 401) continue;
+      refused += 1;
+      if (ownerDescription(document, route)?.includes("Required from an administrator")) wrong.push(route);
+    }
+
+    expect(refused).toBeGreaterThan(0);
+    expect(wrong).toEqual([]);
+  });
+
+  it("does not let one owner's runs push out another's", async () => {
+    const world = await World.create({ runLimit: 3 });
+    const theirs = await world.addOwnerB();
+    const before = await world.snapshotOwnerB();
+
+    for (let call = 0; call < 4; call += 1) {
+      const reply = await world.runtime(world.tokenA, "POST", "/v1/actions/example.echo", {
+        body: { input: {}, connectionName: "never-made" },
+      });
+      expect(reply.status).toBe(404);
+    }
+
+    const mine = (await world.admin(ownerA, "GET", "/api/runs")).body as { items: unknown[] };
+    expect(mine.items).toHaveLength(3);
+    expect(await world.snapshotOwnerB()).toEqual(before);
+    expect((await world.admin(ownerB, "GET", `/api/runs/${theirs.runId}`)).status).toBe(200);
   });
 
   it.each(Object.entries(probes))("%s shows owner A nothing of owner B", async (_route, probe) => {
@@ -647,6 +701,8 @@ describe("owner separation over HTTP and MCP", () => {
       for (const tool of ["list_apps", "list_connections", "search_actions", "get_action_guide", "execute_action"]) {
         const reply = await world.mcp(credential, tool, { actionId: "example.echo", query: "echo" });
         expect([tool, JSON.stringify(reply.body).includes("connection_owner_required")]).toEqual([tool, true]);
+        // The administrator token is refused on /mcp, so the answer must not send a caller to it.
+        expect(JSON.stringify(reply.body)).not.toContain("administrator");
         expect(JSON.stringify(reply.body)).not.toContain("key-a");
       }
     },

@@ -15,7 +15,6 @@ import { ConnectionError } from "./connection-error.ts";
 import { createActionSearchIndexProvider, searchActions as searchActionIndex } from "./core/action-search.ts";
 import { describeSchemaType, readSchemaProperties, readSchemaRequired } from "./core/json-schema.ts";
 import { renderActionMarkdown } from "./server/api/action-markdown.ts";
-import { ownerHeader } from "./server/api/request-owner.ts";
 
 /**
  * Dependencies required by the local MCP server.
@@ -531,7 +530,7 @@ function errorPayload(code: string, message: string): ToolPayload {
 function ownerRequiredPayload(): ToolPayload {
   return errorPayload(
     "connection_owner_required",
-    `This credential has no connection owner. Use a stored runtime token, or send ${ownerHeader} as an administrator.`,
+    "This credential has no connection owner. Use a stored runtime token.",
   );
 }
 
