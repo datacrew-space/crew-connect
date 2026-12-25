@@ -132,7 +132,7 @@ npm start
 
 - The URL must name the database in its path. Startup fails without one, rather than writing to the
   driver's default database.
-- The server must be a replica set (or a sharded cluster), because credential writes use
+- The server must be a replica set, because credential writes use
   transactions. One node is enough: start `mongod` with `--replSet` and run `rs.initiate()`. Startup
   fails with a message saying so against a standalone server.
 - The server creates its collections and indexes when it starts, so there is no migration step.

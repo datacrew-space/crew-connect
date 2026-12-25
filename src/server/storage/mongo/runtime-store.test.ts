@@ -1,16 +1,21 @@
 // Added for crew-connect. See NOTICE.md.
+import type { Collection } from "mongodb";
+
 import { MongoClient } from "mongodb";
 import { MongoMemoryServer } from "mongodb-memory-server-core";
 import { afterEach, beforeEach, describe, expect, inject, it } from "vitest";
-import { migratedOwnerId as owner } from "../../../owner.ts";
+import { migratedOwnerId as owner, parseOwnerId } from "../../../owner.ts";
 import { AesGcmSecretCodec } from "../../secrets/secret-codec.ts";
 import { connectionRequestStoreTests } from "../connection-request-store.cases.ts";
 import { createNodeRuntimeDatabase } from "../node-runtime-database.ts";
 import { ownerSeparationTests } from "../owner-separation.cases.ts";
 import { runtimeDatabaseTests } from "../runtime-database.cases.ts";
+import { MongoSession } from "./client.ts";
 import { MongoUnsupportedStorageError } from "./disabled-stores.ts";
 import { MongoRuntimeDatabase } from "./runtime-store.ts";
 import { testMongoUrl } from "./test-database.ts";
+
+const other = parseOwnerId("other-owner")!;
 
 describe("MongoRuntimeDatabase", { timeout: 30_000 }, () => {
   let url: string;
@@ -144,6 +149,44 @@ describe("MongoRuntimeDatabase", { timeout: 30_000 }, () => {
     });
   });
 
+  it("does not let a run id another owner holds overwrite that owner's run", async () => {
+    const run = {
+      owner,
+      id: "shared-run",
+      service: "example",
+      actionId: "example.read",
+      caller: "http" as const,
+      startedAt: "2026-01-01T00:00:00.000Z",
+      completedAt: "2026-01-01T00:00:01.000Z",
+      durationMs: 1000,
+      input: {},
+      ok: true,
+    };
+    await database.runLogStore.add(run);
+    await expect(database.runLogStore.add({ ...run, owner: other, actionId: "example.write" })).rejects.toThrow(
+      "duplicate key",
+    );
+    await expect(database.runLogStore.get(owner, run.id)).resolves.toMatchObject({ actionId: "example.read" });
+    await expect(database.runLogStore.get(other, run.id)).resolves.toBeUndefined();
+  });
+
+  it("does not let a sign-in state another owner holds replace that owner's", async () => {
+    const state = {
+      owner,
+      state: "shared-state",
+      service: "example",
+      connectionName: "work",
+      retirementGeneration: await database.connectionStore.getRetirementGeneration(owner, "example", "work"),
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const retirementGeneration = await database.connectionStore.getRetirementGeneration(other, "example", "work");
+    await database.oauthStateStore.set(state);
+    await expect(database.oauthStateStore.set({ ...state, owner: other, retirementGeneration })).rejects.toThrow(
+      "duplicate key",
+    );
+    await expect(database.oauthStateStore.take(state.state)).resolves.toMatchObject({ owner });
+  });
+
   it("refuses every store of a disabled group by name", async () => {
     for (const call of [
       database.triggerStore.list(),
@@ -175,6 +218,25 @@ describe("MongoDB connection URL", () => {
     expect(failure).toBeInstanceOf(Error);
     expect(String((failure as Error).message)).not.toContain("ssword-value");
     expect((failure as Error).cause).toBeUndefined();
+  });
+
+  it("keeps majority concern and primary reads whatever the URL asks for", async () => {
+    const url = new URL(testMongoUrl());
+    url.searchParams.set("w", "1");
+    url.searchParams.set("journal", "false");
+    url.searchParams.set("readPreference", "secondaryPreferred");
+    url.searchParams.set("readConcernLevel", "local");
+    const mongo = await MongoSession.connect(url.toString());
+    try {
+      for (const collection of Object.values(mongo.collections) as Collection[]) {
+        expect(collection.writeConcern?.w).toBe("majority");
+        expect(collection.writeConcern?.journal).toBe(true);
+        expect(collection.readConcern?.level).toBe("majority");
+        expect(collection.readPreference?.mode).toBe("primary");
+      }
+    } finally {
+      await mongo.close();
+    }
   });
 
   it("refuses a server that is not a replica set", { timeout: 60_000 }, async () => {

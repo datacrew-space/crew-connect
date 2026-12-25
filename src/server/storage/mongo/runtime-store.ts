@@ -324,7 +324,8 @@ class MongoRunLogStore implements IRunLogStore {
   async add(run: RunLog): Promise<RunLogWriteResult> {
     const owner = text(run.owner);
     await this.runs.updateOne(
-      { _id: text(run.id) },
+      // An id another owner holds matches nothing here, so the insert fails on `_id` instead of overwriting.
+      { _id: text(run.id), owner },
       {
         $set: {
           service: run.service,
@@ -335,7 +336,6 @@ class MongoRunLogStore implements IRunLogStore {
           ok: run.ok,
           value: JSON.stringify(run),
         },
-        $setOnInsert: { owner },
       },
       { upsert: true },
     );

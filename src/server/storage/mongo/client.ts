@@ -186,8 +186,11 @@ export class MongoSession {
       waitQueueTimeoutMS: 30_000,
       maxPoolSize: timeouts.poolMax ?? 10,
       readPreference: "primary",
+      // The URL spelling too: a `readConcernLevel` in the URL would otherwise win over `readConcern`.
       readConcern: { level: "majority" },
-      writeConcern: { w: "majority", wtimeoutMS: 30_000 },
+      readConcernLevel: "majority",
+      writeConcern: { w: "majority", journal: true, wtimeoutMS: 30_000 },
+      journal: true,
       ignoreUndefined: false,
     };
     let client: MongoClient;
@@ -200,7 +203,7 @@ export class MongoSession {
     try {
       await client.connect();
       const hello = await client.db(databaseName).admin().command({ hello: 1 });
-      if (!hello.setName && hello.msg !== "isdbgrid") {
+      if (!hello.setName) {
         throw new Error(
           "MongoDB storage requires a replica set, because credential writes use transactions. " +
             "Start mongod with --replSet and run rs.initiate(); one node is enough.",

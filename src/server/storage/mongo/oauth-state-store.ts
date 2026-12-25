@@ -28,7 +28,7 @@ export class MongoOAuthStateStore implements IOAuthStateStore {
     await this.mongo.transaction(async (session) => {
       if (!(await lockRetirement(this.mongo, key, state.retirementGeneration, session))) return;
       await this.mongo.collections.states.replaceOne(
-        { _id: text(state.state) },
+        { _id: text(state.state), owner: key.owner },
         { ...key, value, created_at: state.createdAt },
         { upsert: true, session },
       );

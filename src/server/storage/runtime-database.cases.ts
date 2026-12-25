@@ -208,7 +208,7 @@ export function runtimeDatabaseTests(open: OpenRuntimeDatabase): void {
         expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
         const saved = await first.connectionStore.get(owner, "example", "work");
         expect(saved).toMatchObject({ credential: { accessToken: "access-1", refreshToken: "refresh-1" } });
-        expect((saved?.credential as OAuthCredential).metadata).not.toHaveProperty("oauthReauthRequired");
+        expect((saved!.credential as OAuthCredential).metadata).not.toHaveProperty("oauthReauthRequired");
       },
     );
 
