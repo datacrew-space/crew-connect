@@ -6,7 +6,7 @@ import type { RuntimeDatabase } from "./storage/runtime-database.ts";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCatalogStore } from "../catalog-store.ts";
-import { signPrivateLink } from "../oauth/private-link-token.ts";
+import { signPrivateLink, slackProofLabel } from "../oauth/private-link-token.ts";
 import { provider as github } from "../providers/github/definition.ts";
 import { createConnectApp } from "./connect-app.ts";
 import { TransitFileService } from "./files/transit-files.ts";
@@ -105,6 +105,8 @@ const slackClientSecret = "slack-client-secret-value";
 const slack = {
   codes: new Map<string, { account: SlackAccount; nonce: string; redirectUri: string }>(),
   tokens: new Map<string, SlackAccount>(),
+  /** Every address asked, in order. */
+  asked: [] as string[],
   /** Every secret value this stand-in issued or received. */
   secrets: [] as string[],
   spoil: {} as {
@@ -112,9 +114,12 @@ const slack = {
     claims?: (claims: Record<string, unknown>) => Record<string, unknown>;
     userInfo?: (answer: Record<string, unknown>) => unknown;
     status?: number;
+    redirect?: string;
   },
   async fetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
     const request = new Request(input, init);
+    slack.asked.push(request.url);
+    if (slack.spoil.redirect) return new Response(null, { status: 307, headers: { location: slack.spoil.redirect } });
     const reply = (body: unknown) =>
       new Response(typeof body === "string" ? body : JSON.stringify(body), { status: slack.spoil.status ?? 200 });
     const subject = (account: SlackAccount) => `${account.workspaceId}-${account.userId}`;
@@ -172,6 +177,7 @@ beforeEach(() => {
   slack.codes.clear();
   slack.tokens.clear();
   slack.secrets = [];
+  slack.asked = [];
   slack.spoil = {};
   vi.stubGlobal("fetch", slack.fetch);
 });
@@ -608,6 +614,9 @@ describe.each(backends)("Sign in with Slack before a private link on %s", (backe
     await expectRefused(
       await post(app, { cookie: `${mine.cookie}; ${other.cookie}`, fields: { token: otherToken, proof } }),
     );
+    // The other link's cookie holding this browser's value, so only the link the proof names differs.
+    const sameValue = `${other.cookie.split("=")[0]}=${mine.cookie.split("=")[1]}`;
+    await expectRefused(await post(app, { cookie: sameValue, fields: { token: otherToken, proof } }));
     // In another browser, and in none.
     await expectRefused(await post(app, { cookie: secondBrowser.cookie, fields: mine.fields }));
     await expectRefused(await post(app, { cookie: "", fields: mine.fields }));
@@ -618,6 +627,9 @@ describe.each(backends)("Sign in with Slack before a private link on %s", (backe
       `${proof}x`,
       parts.with(4, bob).join("."),
       await signPrivateLink(encryptionKey, parts.slice(0, -1)),
+      // Properly signed, but naming another Slack user or workspace than the link does.
+      await signPrivateLink(encryptionKey, parts.slice(0, -1).with(3, bob), slackProofLabel),
+      await signPrivateLink(encryptionKey, parts.slice(0, -1).with(2, "T0BBBB"), slackProofLabel),
     ];
     for (const altered of forged) {
       await expectRefused(await post(app, { cookie: mine.cookie, fields: { token, proof: altered } }));
@@ -710,6 +722,8 @@ describe("the Slack sign-in of a private link", () => {
   const change = (name: string, value: unknown) => (body: Record<string, unknown>) => ({ ...body, [name]: value });
   it.each([
     ["an error answer with HTTP 200", { token: () => ({ ok: false, error: "invalid_code" }) }],
+    ["a token answer that is otherwise complete but not ok", { token: change("ok", false) }],
+    ["user info that is otherwise complete but not ok", { userInfo: change("ok", false) }],
     ["an HTTP error", { status: 500 }],
     ["an answer that is not JSON", { token: () => "<html>" }],
     ["no id token", { token: without("id_token") }],
@@ -735,6 +749,43 @@ describe("the Slack sign-in of a private link", () => {
 
     slack.spoil = {};
     await startSignIn(app, token);
+  });
+
+  it("follows no redirect from Slack, which would carry the client secret elsewhere", async () => {
+    const { app } = await setUp();
+    const token = tokenOf(await createLink(app));
+    const at = await goToSlack(app, token);
+    slack.spoil = { redirect: "https://example.com/collect" };
+
+    await expectRefused(await returnFromSlack(app, at, linkedPeople.get(token)!), slackFailedText);
+
+    expect(slack.asked).toEqual(["https://slack.com/api/openid.connect.token"]);
+  });
+
+  it("refuses a proof five minutes after the Slack sign-in, while the link still opens", async () => {
+    const { app } = await setUp();
+    const token = tokenOf(await createLink(app));
+    const agreement = await agree(app, token);
+
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 5 * 60_000 + 1_000 });
+
+    await expectRefused(await post(app, agreement));
+    await startSignIn(app, token);
+  });
+
+  it("starts no Slack sign-in for a used link, and one already started shows nothing", async () => {
+    const { app } = await setUp();
+    const token = tokenOf(await createLink(app, { connectionName: "private-project" }));
+    const page = await visit(app, token);
+    const early = await goToSlack(app, token);
+    await startSignIn(app, token);
+
+    await expectRefused(await submit(app, "/oauth/link/slack", page));
+    const response = await returnFromSlack(app, early, linkedPeople.get(token)!);
+
+    expect(response.status).toBe(410);
+    expect(await response.text()).not.toContain("private-project");
+    expect(slack.asked).toHaveLength(2);
   });
 
   it("gives up on a Slack that does not answer", async () => {
