@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ExecutionContext, ResolvedCredential } from "../core/types.ts";
 import type { ProviderActionHandlers, ProviderActionSources } from "./provider-executors.ts";
 
@@ -39,7 +40,13 @@ afterEach(() => {
 describe("ProviderRequestError", () => {
   it("restricts explicit codes to the provider vocabulary", () => {
     expectTypeOf<ConstructorParameters<typeof ProviderRequestError>[3]>().toEqualTypeOf<
-      "authorization_failed" | "insufficient_credit" | "invalid_input" | "provider_error" | "rate_limited" | undefined
+      | "authorization_failed"
+      | "insufficient_credit"
+      | "insufficient_scope"
+      | "invalid_input"
+      | "provider_error"
+      | "rate_limited"
+      | undefined
     >();
     expectTypeOf<ProviderRequestError["code"]>().toEqualTypeOf<ConstructorParameters<typeof ProviderRequestError>[3]>();
   });

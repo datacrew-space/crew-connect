@@ -12,7 +12,7 @@ import { AesGcmSecretCodec } from "../../secrets/secret-codec.ts";
 import { connectionRequestStoreTests } from "../connection-request-store.cases.ts";
 import { createDirectoryMigrationSource, defaultMigrationSource } from "../migration-source.ts";
 import { ownerSeparationTests } from "../owner-separation.cases.ts";
-import { privateLinkStoreTests } from "../private-link-store.cases.ts";
+import { privateLinkResetTests, privateLinkStoreTests } from "../private-link-store.cases.ts";
 import { runtimeDatabaseTests } from "../runtime-database.cases.ts";
 import { RuntimeTokenService } from "../runtime-token-service.ts";
 import { saasProjectStoreTests, saasMaintenanceTests } from "../saas-project-store.cases.ts";
@@ -70,6 +70,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       "0018_connection_retirement.sql",
       "0019_connection_owner.sql",
       "0020_private_links.sql",
+      "0021_slack_sign_ins.sql",
     ];
     expect(entries.filter((entry) => entry.message === "sqlite migration started")).toEqual(
       migrations.map((migration) => ({ fields: { migration }, message: "sqlite migration started" })),
@@ -576,6 +577,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       "0018_connection_retirement.sql",
       "0019_connection_owner.sql",
       "0020_private_links.sql",
+      "0021_slack_sign_ins.sql",
     ]) {
       raw.exec(readFileSync(new URL(`../../../../migrations/${migration}`, import.meta.url), "utf8"));
     }
@@ -1202,6 +1204,7 @@ describe("SQLite connection requests", () => {
   connectionRequestStoreTests(() => database);
   ownerSeparationTests(() => database, 3);
   privateLinkStoreTests(() => database);
+  privateLinkResetTests(() => database);
   triggerStoreTests(() => database);
   saasProjectStoreTests(() => database);
 });

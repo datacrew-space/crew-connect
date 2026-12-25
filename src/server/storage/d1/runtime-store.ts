@@ -39,6 +39,7 @@ import {
 import { DEFAULT_RUN_LIMIT } from "../runtime-store.ts";
 import { SaasProjectStore } from "../saas-project-store.ts";
 import { SqlSlackPersonStore } from "../slack-person-store.ts";
+import { SqlSlackSignInStore } from "../slack-sign-in-store.ts";
 import { SqlSpentLinkStore } from "../spent-link-store.ts";
 import { SqlTriggerStore } from "../trigger-store.ts";
 
@@ -58,6 +59,7 @@ export class D1RuntimeDatabase implements RuntimeDatabase {
   readonly oauthStateStore: SqlOAuthStateStore;
   readonly slackPersonStore: SqlSlackPersonStore;
   readonly spentLinkStore: SqlSpentLinkStore;
+  readonly slackSignInStore: SqlSlackSignInStore;
   readonly runtimeTokenStore: D1RuntimeTokenStore;
   readonly runtimePolicyStore: D1RuntimePolicyStore;
   readonly runLogStore: D1RunLogStore;
@@ -78,6 +80,7 @@ export class D1RuntimeDatabase implements RuntimeDatabase {
     this.oauthStateStore = new SqlOAuthStateStore(transaction, secretCodec);
     this.slackPersonStore = new SqlSlackPersonStore(transaction);
     this.spentLinkStore = new SqlSpentLinkStore(transaction);
+    this.slackSignInStore = new SqlSlackSignInStore(transaction);
     this.runtimeTokenStore = new D1RuntimeTokenStore(database);
     this.runtimePolicyStore = new D1RuntimePolicyStore(database);
     this.runLogStore = new D1RunLogStore(database, options.runLimit ?? DEFAULT_RUN_LIMIT);

@@ -1,7 +1,9 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ProviderErrorCode } from "../../core/provider-error-codes.ts";
 import type { ProviderFetch } from "../provider-runtime.ts";
 
 import { looseArray, optionalRecord, optionalString } from "../../core/cast.ts";
+import { readGoogleScopeRefusal } from "../google-scope-refusal.ts";
 import {
   createProviderTimeout,
   isAbortLikeError,
@@ -109,7 +111,8 @@ async function assertGoogleResponse(response: Response, service: string): Promis
     return;
   }
 
-  const { message, details, code } = await extractGoogleError(response, service);
+  const { message, details, code, refusal } = await extractGoogleError(response, service);
+  if (refusal) throw refusal;
   throw new ProviderRequestError(response.status, message, details, code);
 }
 
@@ -117,12 +120,15 @@ interface GoogleResponseError {
   message: string;
   details: unknown;
   code?: ProviderErrorCode;
+  refusal?: ProviderRequestError;
 }
 
 async function extractGoogleError(response: Response, service: string): Promise<GoogleResponseError> {
   const rawText = await response.text().catch(() => "");
+  const refusal = readGoogleScopeRefusal(response, rawText);
   if (!rawText) {
     return {
+      refusal,
       message: `${service} request failed with ${response.status}`,
       details: { status: response.status },
     };
@@ -136,11 +142,13 @@ async function extractGoogleError(response: Response, service: string): Promise<
       message,
       details: parsed,
       code: response.status === 403 ? driveRateLimitCode(error) : undefined,
+      refusal,
     };
   } catch {
     return {
       message: rawText,
       details: rawText,
+      refusal,
     };
   }
 }

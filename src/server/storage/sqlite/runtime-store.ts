@@ -42,6 +42,7 @@ import {
 import { DEFAULT_RUN_LIMIT } from "../runtime-store.ts";
 import { SaasProjectStore } from "../saas-project-store.ts";
 import { SqlSlackPersonStore } from "../slack-person-store.ts";
+import { SqlSlackSignInStore } from "../slack-sign-in-store.ts";
 import { SqlSpentLinkStore } from "../spent-link-store.ts";
 import { SqlTriggerStore } from "../trigger-store.ts";
 
@@ -98,6 +99,7 @@ export class SqliteRuntimeDatabase implements RuntimeDatabase {
   readonly oauthStateStore: SqlOAuthStateStore;
   readonly slackPersonStore: SqlSlackPersonStore;
   readonly spentLinkStore: SqlSpentLinkStore;
+  readonly slackSignInStore: SqlSlackSignInStore;
   readonly runtimeTokenStore: SqliteRuntimeTokenStore;
   readonly runtimePolicyStore: SqliteRuntimePolicyStore;
   readonly runLogStore: SqliteRunLogStore;
@@ -123,6 +125,7 @@ export class SqliteRuntimeDatabase implements RuntimeDatabase {
     this.oauthStateStore = new SqlOAuthStateStore(transaction, this.secretCodec);
     this.slackPersonStore = new SqlSlackPersonStore(transaction);
     this.spentLinkStore = new SqlSpentLinkStore(transaction);
+    this.slackSignInStore = new SqlSlackSignInStore(transaction);
     this.runtimeTokenStore = new SqliteRuntimeTokenStore(this.database);
     this.runtimePolicyStore = new SqliteRuntimePolicyStore(this.database);
     this.runLogStore = new SqliteRunLogStore(this.database, options.runLimit ?? DEFAULT_RUN_LIMIT);
@@ -137,6 +140,8 @@ export class SqliteRuntimeDatabase implements RuntimeDatabase {
   async rotateSecretCodec(nextSecretCodec: ISecretCodec): Promise<void> {
     this.database.exec("begin immediate");
     try {
+      // Voided like the links they carry, which the new key no longer verifies.
+      this.database.exec("delete from slack_sign_ins");
       const project = this.database.prepare("select value from managed_project where id = 1").get();
       if (project && !nextSecretCodec.encrypted)
         throw new Error("SaaS project configuration requires encrypted storage.");
@@ -249,6 +254,7 @@ export class SqliteRuntimeDatabase implements RuntimeDatabase {
       delete from marketplace_config;
       delete from provider_preferences;
       delete from slack_people;
+      delete from slack_sign_ins;
     `);
     });
   }

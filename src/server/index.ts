@@ -81,6 +81,8 @@ async function main(): Promise<void> {
     publicOriginConfigured: Boolean(process.env.OOMOL_CONNECT_ORIGIN),
     assets,
     encryptionKey: process.env.OOMOL_CONNECT_ENCRYPTION_KEY,
+    slackClientId: process.env.OOMOL_CONNECT_SLACK_CLIENT_ID,
+    slackClientSecret: process.env.OOMOL_CONNECT_SLACK_CLIENT_SECRET,
     adminToken: optionalEnv("OOMOL_CONNECT_ADMIN_TOKEN"),
     requireRuntimeAuth: true,
     runtimeToken: optionalEnv("OOMOL_CONNECT_RUNTIME_TOKEN"),

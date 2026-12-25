@@ -783,6 +783,7 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
               description: "Whether the action reads, changes, or destructively changes provider state.",
             },
             requiredScopes: jsonSchema.array(jsonSchema.string()),
+            alternativeScopes: jsonSchema.array(jsonSchema.array(jsonSchema.string())),
             providerPermissions: jsonSchema.array(jsonSchema.string()),
             inputSchema: jsonSchema.unknownObject("Normalized JSON Schema for the action input."),
             outputSchema: jsonSchema.unknownObject("Normalized JSON Schema for the action output."),
@@ -2099,7 +2100,7 @@ function connectionManagementPaths(): Record<string, unknown> {
       tags: ["OAuth"],
       summary: "Make a single-use link for one Slack person to connect their own account.",
       description:
-        "Requires administrator credentials, an HTTPS OOMOL_CONNECT_ORIGIN (HTTP on loopback only) and OOMOL_CONNECT_ENCRYPTION_KEY. The link expires after 15 minutes and starts one sign-in, which only the browser that confirmed it can finish. It does not prove who opened it.",
+        "Requires administrator credentials, an HTTPS OOMOL_CONNECT_ORIGIN (HTTP on loopback only), OOMOL_CONNECT_ENCRYPTION_KEY, OOMOL_CONNECT_SLACK_CLIENT_ID and OOMOL_CONNECT_SLACK_CLIENT_SECRET. The link expires after 15 minutes and starts one sign-in, and only for a browser where the person it names has signed in with Slack.",
       requestBody: {
         required: true,
         content: {

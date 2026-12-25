@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import { describe, expect, it } from "vitest";
 import { provider as gmail } from "./gmail/definition.ts";
 import { provider as googlecalendar } from "./googlecalendar/definition.ts";
@@ -5,8 +6,19 @@ import { provider as googledocs } from "./googledocs/definition.ts";
 import { provider as googledrive } from "./googledrive/definition.ts";
 import { provider as googlesheets } from "./googlesheets/definition.ts";
 import { provider as googleslides } from "./googleslides/definition.ts";
+import { provider as googletasks } from "./googletasks/definition.ts";
+import { provider as youtube } from "./youtube/definition.ts";
 
-const googleProviders = [gmail, googlecalendar, googledocs, googlesheets, googleslides, googledrive];
+const googleProviders = [
+  gmail,
+  googlecalendar,
+  googledocs,
+  googlesheets,
+  googleslides,
+  googledrive,
+  googletasks,
+  youtube,
+];
 
 function oauth(provider: (typeof googleProviders)[number]) {
   const auth = provider.auth.find((candidate) => candidate.type === "oauth2");

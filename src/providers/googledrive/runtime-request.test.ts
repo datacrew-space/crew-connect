@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ProviderFetch } from "../provider-runtime.ts";
 
 import { describe, expect, it } from "vitest";
@@ -127,7 +128,7 @@ describe("googleRequest rate limit classification", () => {
       error: {
         code: 403,
         message: "The user does not have sufficient permissions for this file.",
-        errors: [{ domain: "global", reason: "insufficientPermissions" }],
+        errors: [{ domain: "global", reason: "insufficientFilePermissions" }],
       },
     });
     const error = await errorOf(googleRequest(url, { accessToken, fetcher: respondWith(403, body) }));

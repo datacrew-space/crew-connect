@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { AssetsBinding, D1DatabaseBinding, KVNamespaceBinding, R2BucketBinding } from "./cloudflare-bindings.ts";
 
 export interface CloudflareEnv {
@@ -11,6 +12,8 @@ export interface CloudflareEnv {
   OOMOL_CONNECT_RUNTIME_TOKEN?: string;
   OOMOL_CONNECT_EVENT_VERIFY_TOKEN?: string;
   OOMOL_CONNECT_ENCRYPTION_KEY?: string;
+  OOMOL_CONNECT_SLACK_CLIENT_ID?: string;
+  OOMOL_CONNECT_SLACK_CLIENT_SECRET?: string;
   OOMOL_CONNECT_ALLOWED_ACTIONS?: string;
   OOMOL_CONNECT_BLOCKED_ACTIONS?: string;
   OOMOL_CONNECT_ALLOWED_PROXIES?: string;

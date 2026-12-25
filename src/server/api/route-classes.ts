@@ -21,6 +21,8 @@ export const routeClasses: ReadonlyMap<string, RouteClass> = new Map<string, Rou
   ["GET /oauth/callback", "public"],
   ["GET /oauth/link", "public"],
   ["POST /oauth/link", "public"],
+  ["POST /oauth/link/slack", "public"],
+  ["GET /oauth/link/slack/callback", "public"],
 
   ["GET /v1/health", "owner-scoped"],
   ["GET /v1/providers", "owner-scoped"],

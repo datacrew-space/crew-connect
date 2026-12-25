@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { RuntimeActionDefinition, RuntimeProviderDefinition } from "../../catalog-store.ts";
 import type { ConnectionError } from "../../connection-error.ts";
 import type { ConnectionSummary, ManagedConnectionSummary } from "../../connection-service.ts";
@@ -62,6 +63,7 @@ export interface RuntimeActionMetadata {
   description: string;
   operationType: RuntimeActionDefinition["operationType"];
   requiredScopes: string[];
+  alternativeScopes?: string[][];
   providerPermissions: string[];
   inputSchema: RuntimeActionDefinition["inputSchema"];
   outputSchema: RuntimeActionDefinition["outputSchema"];
@@ -134,6 +136,7 @@ export function serializeRuntimeAction(action: RuntimeActionDefinition): Runtime
     description: action.description,
     operationType: action.operationType,
     requiredScopes: action.requiredScopes,
+    alternativeScopes: action.alternativeScopes,
     providerPermissions: action.providerPermissions,
     inputSchema: action.inputSchema,
     outputSchema: action.outputSchema,
@@ -311,6 +314,7 @@ function mapExecutionErrorStatus(
       "insufficient_credit",
       "invalid_input",
       "authorization_failed",
+      "insufficient_scope",
       "connection_not_found",
       "rate_limited",
       "provider_error",
@@ -331,7 +335,7 @@ function mapExecutionErrorStatus(
   if (code === "connection_not_found" || code === "unknown_service" || code === "unknown_action") {
     return 404;
   }
-  if (code === "authorization_failed" || code === "connection_not_allowed") {
+  if (code === "authorization_failed" || code === "insufficient_scope" || code === "connection_not_allowed") {
     return 403;
   }
   if (code === "rate_limited") {

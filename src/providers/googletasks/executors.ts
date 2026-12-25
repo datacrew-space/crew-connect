@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CredentialValidators, ProviderExecutors, ProviderProxyExecutor } from "../../core/types.ts";
 import type { ProviderActionHandlers } from "../provider-executors.ts";
 import type { OAuthProviderContext } from "../provider-executors.ts";
@@ -10,6 +11,7 @@ import {
   pickOptionalInteger,
   pickOptionalString,
 } from "../../core/cast.ts";
+import { readGoogleProxyError } from "../google-scope-refusal.ts";
 import {
   defineGoogleProviderExecutors,
   googleBearerProxyAuth,
@@ -137,6 +139,7 @@ export const proxy: ProviderProxyExecutor = defineProviderProxy({
   baseUrl: googleTasksApiBaseUrl,
   auth: googleBearerProxyAuth(googleTasksOAuthScopes),
   skipDnsValidation: true,
+  readError: readGoogleProxyError,
 });
 
 export const credentialValidators: CredentialValidators = {

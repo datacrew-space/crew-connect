@@ -24,7 +24,9 @@ At runtime, catalog responses add execution status that is not stored in generat
 Action definitions declare a required `operationType` of `read`, `write`, or `destructive`. This is
 the provider-side state effect of the action's most powerful valid input, not a risk level or an
 authorization rule. Definitions also declare provider-native `requiredScopes` and
-`providerPermissions`. The runtime exposes these fields through HTTP and MCP discovery together
+`providerPermissions`. An action may also declare `alternativeScopes`, a list of other scope sets
+of which any one is enough instead of `requiredScopes`; the field is absent when there is none.
+The runtime exposes these fields through HTTP and MCP discovery together
 with the current connection profile, so agents can see both the capability they are about to use
 and the account it will run as.
 

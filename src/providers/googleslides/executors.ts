@@ -1,8 +1,10 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CredentialValidators, ProviderExecutors, ProviderProxyExecutor } from "../../core/types.ts";
 import type { ProviderActionHandlers } from "../provider-executors.ts";
 import type { OAuthProviderContext } from "../provider-executors.ts";
 
 import { compactObject, objectArray, optionalInteger, optionalRecord, optionalString } from "../../core/cast.ts";
+import { readGoogleProxyError } from "../google-scope-refusal.ts";
 import {
   defineGoogleProviderExecutors,
   googleBearerProxyAuth,
@@ -360,4 +362,5 @@ export const proxy: ProviderProxyExecutor = defineProviderProxy({
   service,
   baseUrl: "https://slides.googleapis.com/v1",
   auth: googleBearerProxyAuth(googleSlidesOAuthScopes),
+  readError: readGoogleProxyError,
 });

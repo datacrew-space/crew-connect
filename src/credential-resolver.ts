@@ -33,8 +33,13 @@ function mergeRefreshedOAuthCredential(
   }
   // A successful refresh proves the authorization is live, so a concurrent refusal's mark is stale.
   delete metadata.oauthReauthRequired;
+  const grantedScopes = refreshed.profile.grantedScopes;
   return {
     ...current,
+    profile:
+      JSON.stringify(grantedScopes) === JSON.stringify(spent.profile.grantedScopes)
+        ? current.profile
+        : { ...current.profile, grantedScopes },
     accessToken: refreshed.accessToken,
     tokenType: refreshed.tokenType,
     expiresAt: refreshed.expiresAt,
