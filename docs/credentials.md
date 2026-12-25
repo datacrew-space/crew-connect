@@ -301,7 +301,13 @@ the button must then be pressed within 5.
 
 Someone who has another person's unused link cannot see whom it is for or what it connects, and cannot use
 it: that takes a Slack sign-in as that person. They can start Slack sign-ins with it, which neither spends
-the link nor shows anything about it. Two things remain:
+the link nor shows anything about it.
+
+Nor can someone use their own link to get hold of another person's account. The other person's Slack sign-in
+does not match the link, and a sign-in at the provider that the sender started can be finished only in the
+sender's browser.
+
+Two things remain:
 
 - Sign in with Slack proves the Slack account, not the person at the keyboard. Whoever can sign in to the
   person's Slack account, or uses a browser already signed in to it, can connect a provider account to that
