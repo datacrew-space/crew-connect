@@ -172,6 +172,7 @@ describe("PostgreSQL migrations with PGlite", () => {
           { name: "0018_connection_retirement.sql" },
           { name: "0019_connection_owner.sql" },
           { name: "0020_private_links.sql" },
+          { name: "0021_slack_sign_ins.sql" },
         ],
       });
 
@@ -237,6 +238,7 @@ describe("PostgreSQL migrations with a custom migration source", () => {
           { name: "0018_connection_retirement.sql" },
           { name: "0019_connection_owner.sql" },
           { name: "0020_private_links.sql" },
+          { name: "0021_slack_sign_ins.sql" },
           { name: "9998_custom.sql" },
         ],
       });

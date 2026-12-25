@@ -118,6 +118,13 @@ export interface SlackPersonDocument {
   created_at: string;
 }
 
+export interface SlackSignInDocument {
+  _id: string;
+  browser_hash: string;
+  value: string;
+  expires_at: string;
+}
+
 export interface SpentLinkDocument {
   _id: string;
   expires_at: string;
@@ -136,6 +143,7 @@ export interface MongoCollections {
   idempotency: Collection<IdempotencyDocument>;
   slackPeople: Collection<SlackPersonDocument>;
   spentLinks: Collection<SpentLinkDocument>;
+  slackSignIns: Collection<SlackSignInDocument>;
 }
 
 /**
@@ -188,6 +196,7 @@ export class MongoSession {
       idempotency: database.collection("idempotency_records"),
       slackPeople: database.collection("slack_people"),
       spentLinks: database.collection("spent_links"),
+      slackSignIns: database.collection("slack_sign_ins"),
     };
   }
 
@@ -265,6 +274,7 @@ export class MongoSession {
     await c.slackPeople.createIndex({ workspace_id: 1, user_id: 1 }, { unique: true });
     await c.slackPeople.createIndex({ owner: 1 }, { unique: true });
     await c.spentLinks.createIndex({ expires_at: 1 });
+    await c.slackSignIns.createIndex({ expires_at: 1 });
     for (const collection of [c.requestLocks, c.clientConfigs, c.policy]) {
       await createCollection(this.client.db(collection.dbName), collection.collectionName);
     }
