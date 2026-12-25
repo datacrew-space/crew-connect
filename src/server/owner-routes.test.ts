@@ -2,14 +2,17 @@
 import type { ActionDefinition, ProviderDefinition, ResolvedCredential } from "../core/types.ts";
 import type { IProviderLoader } from "../providers/provider-loader.ts";
 import type { ConnectApp } from "./connect-app.ts";
+import type { NodeRuntimeDatabase } from "./storage/node-runtime-database.ts";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCatalogStore } from "../catalog-store.ts";
 import { createOpenApiDocument } from "./api/openapi.ts";
 import { routeClasses } from "./api/route-classes.ts";
 import { createConnectApp } from "./connect-app.ts";
 import { TransitFileService } from "./files/transit-files.ts";
 import { AesGcmSecretCodec } from "./secrets/secret-codec.ts";
+import { MongoRuntimeDatabase } from "./storage/mongo/runtime-store.ts";
+import { emptyTestMongo, testMongoUrl } from "./storage/mongo/test-database.ts";
 import { SqliteRuntimeDatabase } from "./storage/sqlite/runtime-store.ts";
 
 const ownerHeader = "x-oo-connector-owner";
@@ -102,10 +105,21 @@ const providerLoader: IProviderLoader = {
   },
 };
 
-const databases: SqliteRuntimeDatabase[] = [];
-afterEach(() => {
+const backends = ["SQLite", "MongoDB"] as const;
+/** One database per world a test holds open, reused by the next test. */
+async function openEmptyMongo(options: Parameters<typeof MongoRuntimeDatabase.open>[1]): Promise<MongoRuntimeDatabase> {
+  const url = testMongoUrl(`owner_routes_${databases.length}`);
+  await emptyTestMongo(url);
+  return MongoRuntimeDatabase.open(url, options);
+}
+
+/** The storage `World.create` opens. */
+let backend: (typeof backends)[number] = "SQLite";
+
+const databases: NodeRuntimeDatabase[] = [];
+afterEach(async () => {
   vi.unstubAllGlobals();
-  for (const database of databases.splice(0)) database.close();
+  for (const database of databases.splice(0)) await database.close();
 });
 
 interface Connection {
@@ -144,7 +158,9 @@ class World {
 
   static async create(options: { mountDisabledRoutes?: boolean; runLimit?: number } = {}): Promise<World> {
     const secretCodec = new AesGcmSecretCodec("storage-key");
-    const database = new SqliteRuntimeDatabase(":memory:", { secretCodec, runLimit: options.runLimit });
+    const storage = { secretCodec, runLimit: options.runLimit };
+    const database =
+      backend === "MongoDB" ? await openEmptyMongo(storage) : new SqliteRuntimeDatabase(":memory:", storage);
     databases.push(database);
     const { app } = await createConnectApp({
       catalog: createCatalogStore(providers, {
@@ -485,35 +501,9 @@ function takesOwner(document: ReturnType<typeof createOpenApiDocument>, route: s
   return ownerDescription(document, route) !== undefined;
 }
 
-describe("owner separation over HTTP and MCP", () => {
-  it("probes or exempts every served route", () => {
-    expect([...Object.keys(probes), ...Object.keys(exempt)].sort()).toEqual([...servedRoutes].sort());
-  });
-
-  it("documents the owner header on every operation that reads an owner and on no exempt one", () => {
-    expect(ownerRoutes.filter((route) => !takesOwner(createOpenApiDocument(), route))).toEqual([]);
-    expect(
-      Object.keys(exempt).filter((route) => !ownerRoutes.includes(route) && takesOwner(createOpenApiDocument(), route)),
-    ).toEqual([]);
-  });
-
-  it("tells an administrator to send the owner header only where the admin token is accepted", async () => {
-    const world = await World.create({ mountDisabledRoutes: true });
-    const document = createOpenApiDocument();
-    const wrong: string[] = [];
-    let refused = 0;
-    for (const route of ownerRoutes) {
-      const [method, path] = route.split(" ") as [string, string];
-      const reply = await world.admin(ownerA, method, path.replaceAll(/:\w+/g, "example"), {
-        body: method === "GET" ? undefined : {},
-      });
-      if (reply.status !== 401) continue;
-      refused += 1;
-      if (ownerDescription(document, route)?.includes("Required from an administrator")) wrong.push(route);
-    }
-
-    expect(refused).toBeGreaterThan(0);
-    expect(wrong).toEqual([]);
+describe.each(backends)("owner separation over HTTP and MCP on %s", { timeout: 30_000 }, (name) => {
+  beforeEach(() => {
+    backend = name;
   });
 
   it("does not let one owner's runs push out another's", async () => {
@@ -707,6 +697,43 @@ describe("owner separation over HTTP and MCP", () => {
       }
     },
   );
+});
+
+// These mount the disabled route groups, which only the SQL backends implement.
+describe("owner separation in the route table, the API description and the disabled routes", () => {
+  beforeEach(() => {
+    backend = "SQLite";
+  });
+
+  it("probes or exempts every served route", () => {
+    expect([...Object.keys(probes), ...Object.keys(exempt)].sort()).toEqual([...servedRoutes].sort());
+  });
+
+  it("documents the owner header on every operation that reads an owner and on no exempt one", () => {
+    expect(ownerRoutes.filter((route) => !takesOwner(createOpenApiDocument(), route))).toEqual([]);
+    expect(
+      Object.keys(exempt).filter((route) => !ownerRoutes.includes(route) && takesOwner(createOpenApiDocument(), route)),
+    ).toEqual([]);
+  });
+
+  it("tells an administrator to send the owner header only where the admin token is accepted", async () => {
+    const world = await World.create({ mountDisabledRoutes: true });
+    const document = createOpenApiDocument();
+    const wrong: string[] = [];
+    let refused = 0;
+    for (const route of ownerRoutes) {
+      const [method, path] = route.split(" ") as [string, string];
+      const reply = await world.admin(ownerA, method, path.replaceAll(/:\w+/g, "example"), {
+        body: method === "GET" ? undefined : {},
+      });
+      if (reply.status !== 401) continue;
+      refused += 1;
+      if (ownerDescription(document, route)?.includes("Required from an administrator")) wrong.push(route);
+    }
+
+    expect(refused).toBeGreaterThan(0);
+    expect(wrong).toEqual([]);
+  });
 
   // Route groups this fork does not serve, mounted so that turning one on cannot go round the owner check.
   it("accounts for every disabled route", () => {

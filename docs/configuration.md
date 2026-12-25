@@ -30,9 +30,9 @@ through runtime options to admit, delay or deny each upstream HTTP attempt.
 | `HOST`                                      | `127.0.0.1`               | Bind address. Docker image sets `0.0.0.0`.                                                                                                                           |
 | `OOMOL_CONNECT_ORIGIN`                      | `http://localhost:<PORT>` | Public origin used for OAuth redirect URLs and Action guide request examples. A path in it is a mount prefix that every request must carry.                          |
 | `OOMOL_CONNECT_DATA_DIR`                    | `./data`                  | SQLite database, local transit files, and Node upload staging. Docker uses `/app/data`.                                                                              |
-| `OOMOL_CONNECT_DATABASE_URL`                | unset                     | PostgreSQL connection URL. When unset, the Node runtime uses SQLite under the data directory.                                                                        |
-| `OOMOL_CONNECT_DATABASE_POOL_MAX`           | `10`                      | Maximum PostgreSQL connections per Node runtime instance.                                                                                                            |
-| `OOMOL_CONNECT_DATABASE_CONNECT_TIMEOUT_MS` | `10000`                   | PostgreSQL connection timeout in milliseconds.                                                                                                                       |
+| `OOMOL_CONNECT_DATABASE_URL`                | unset                     | PostgreSQL or MongoDB connection URL. When unset, the Node runtime uses SQLite under the data directory.                                                             |
+| `OOMOL_CONNECT_DATABASE_POOL_MAX`           | `10`                      | Maximum database connections per Node runtime instance.                                                                                                              |
+| `OOMOL_CONNECT_DATABASE_CONNECT_TIMEOUT_MS` | `10000`                   | Database connection timeout in milliseconds (MongoDB: server selection).                                                                                             |
 | `OOMOL_CONNECT_ENCRYPTION_KEY`              | required                  | Encrypts credentials, Marketplace API keys, OAuth config, pending OAuth state, and completed idempotent Action responses.                                            |
 | `OOMOL_CONNECT_NEW_ENCRYPTION_KEY`          | unset                     | New key used by `runtime:data rotate-key`.                                                                                                                           |
 | `OOMOL_CONNECT_ADMIN_TOKEN`                 | required                  | Bearer token for the admin API and docs.                                                                                                                             |
@@ -121,9 +121,36 @@ the runtime tables plus `SELECT` access to `runtime_migrations`; it does not nee
 Treat both connection URLs as secrets and use a TLS-verifying connection configuration for remote
 databases.
 
-Each process selects exactly one backend. PostgreSQL and SQLite are not synchronized, and selecting
-PostgreSQL does not import an existing `connect.sqlite` database. Removing the URL makes the runtime
-use the existing SQLite database again.
+### MongoDB
+
+Set a `mongodb:` or `mongodb+srv:` connection URL to use MongoDB instead. It is tested with MongoDB 8.0.
+
+```bash
+OOMOL_CONNECT_DATABASE_URL="mongodb://crew_connect:password@db.example.com:27017/crew_connect?replicaSet=rs0&authSource=admin&tls=true" \
+npm start
+```
+
+- The URL must name the database in its path. Startup fails without one, rather than writing to the
+  driver's default database.
+- The server must be a replica set, because credential writes use
+  transactions. One node is enough: start `mongod` with `--replSet` and run `rs.initiate()`. Startup
+  fails with a message saying so against a standalone server.
+- The server creates its collections and indexes when it starts, so there is no migration step.
+  Starting it again, or starting several instances together, is safe. The database role needs
+  `readWrite` on that database.
+- Reads go to the primary and writes wait for a majority, whatever the URL says.
+- Stored secrets use `OOMOL_CONNECT_ENCRYPTION_KEY` exactly as with the other backends. Key rotation is
+  one transaction, so every secret moves to the new key or none does. MongoDB limits how long a
+  transaction may run (60 seconds by default), which bounds the data one rotation can rewrite.
+- Triggers, the SaaS integration and Marketplace are disabled route groups and have no MongoDB
+  storage. Any call into their storage fails with `MongoUnsupportedStorageError`, including
+  `runtime:data -- reset-instance`.
+
+### Choosing a backend
+
+Each process selects exactly one backend. Backends are not synchronized, and selecting PostgreSQL or
+MongoDB does not import an existing `connect.sqlite` database. Removing the URL makes the runtime use
+the existing SQLite database again.
 
 For multiple Node instances, configure the same PostgreSQL database and
 `OOMOL_CONNECT_ENCRYPTION_KEY` on every instance. Also use the S3-compatible transit-file backend so

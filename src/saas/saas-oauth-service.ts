@@ -3,7 +3,7 @@ import type { OAuthConnectionRequestInput, OAuthConnectionRequestStart } from ".
 import type { OwnerId } from "../owner.ts";
 import type {
   ConnectionRequest,
-  ConnectionRequestStore,
+  IConnectionRequestStore,
   SaasRequestLease,
 } from "../server/storage/connection-request-store.ts";
 import type { SaasProjectService } from "./saas-project-service.ts";
@@ -13,7 +13,7 @@ import { SaasClient, SaasError } from "./saas-client.ts";
 
 export interface SaasOAuthServiceOptions {
   projects: SaasProjectService;
-  requests: ConnectionRequestStore;
+  requests: IConnectionRequestStore;
   client: SaasClient;
 }
 

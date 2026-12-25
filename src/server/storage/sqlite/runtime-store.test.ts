@@ -12,6 +12,7 @@ import { AesGcmSecretCodec } from "../../secrets/secret-codec.ts";
 import { connectionRequestStoreTests } from "../connection-request-store.cases.ts";
 import { createDirectoryMigrationSource, defaultMigrationSource } from "../migration-source.ts";
 import { ownerSeparationTests } from "../owner-separation.cases.ts";
+import { runtimeDatabaseTests } from "../runtime-database.cases.ts";
 import { RuntimeTokenService } from "../runtime-token-service.ts";
 import { saasProjectStoreTests, saasMaintenanceTests } from "../saas-project-store.cases.ts";
 import { triggerStoreTests } from "../trigger-store.cases.ts";
@@ -1199,6 +1200,14 @@ describe("SQLite connection requests", () => {
   ownerSeparationTests(() => database, 3);
   triggerStoreTests(() => database);
   saasProjectStoreTests(() => database);
+});
+
+describe("SQLite shared storage behaviour", () => {
+  let path: string;
+  beforeEach(async () => {
+    path = await createDatabasePath();
+  });
+  runtimeDatabaseTests(async (options) => new SqliteRuntimeDatabase(path, options));
 });
 
 it("rolls back credential writes when the request success update fails and recovers after restart", async () => {

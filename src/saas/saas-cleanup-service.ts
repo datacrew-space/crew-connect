@@ -1,14 +1,15 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { RuntimeExecutionOptions } from "../core/runtime-execution.ts";
 import type { RuntimeLogger } from "../core/types.ts";
-import type { ConnectionRequestStore } from "../server/storage/connection-request-store.ts";
-import type { SaasCleanup, SaasProjectStore } from "../server/storage/saas-project-store.ts";
+import type { IConnectionRequestStore } from "../server/storage/connection-request-store.ts";
+import type { ISaasProjectStore, SaasCleanup } from "../server/storage/saas-project-store.ts";
 
 import { withRuntimeExecution } from "../core/runtime-execution.ts";
 import { SaasClient, SaasError } from "./saas-client.ts";
 
 export interface SaasCleanupServiceOptions extends RuntimeExecutionOptions {
-  store: SaasProjectStore;
-  requests: ConnectionRequestStore;
+  store: ISaasProjectStore;
+  requests: IConnectionRequestStore;
   client?: SaasClient;
   logger?: RuntimeLogger;
 }

@@ -1,10 +1,11 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // Packages that only a configured feature or a request path needs. They must stay behind a dynamic import so the
 // default startup graph, and therefore resident memory, does not pay for them: connect-server.ts loads the MCP
-// module and Scalar on first use, index.ts the S3 backend, node-runtime-database.ts pg, runtime-jwt.ts jose.
+// module and Scalar on first use, index.ts the S3 backend, node-runtime-database.ts pg and mongodb, runtime-jwt.ts jose.
 // @modelcontextprotocol/client depends on zod and jose, so pinning it statically would pull both back in.
 const lazyOnlyPackages = [
   "@modelcontextprotocol/server",
@@ -12,6 +13,7 @@ const lazyOnlyPackages = [
   "zod",
   "jose",
   "pg",
+  "mongodb",
   "@aws-sdk/client-s3",
   "@scalar/hono-api-reference",
 ];
