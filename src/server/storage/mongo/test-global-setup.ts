@@ -2,6 +2,7 @@
 import type { TestProject } from "vitest/node";
 
 import { MongoMemoryReplSet } from "mongodb-memory-server-core";
+import { printDiagnostics } from "../../../../scripts/ci-diagnostics.ts";
 
 /** Pinned so a run never picks up another server release on its own. */
 const mongoVersion = "8.0.9";
@@ -24,8 +25,11 @@ export default async function setup(project: TestProject): Promise<() => Promise
     instanceOpts: [{ launchTimeout: 60_000, args: ["--wiredTigerCacheSizeGB", "0.25"] }],
     replSet: { count: 1, storageEngine: "wiredTiger" },
   });
+  process.stdout.write(`[diag] vitest maxWorkers=${project.config.maxWorkers}\n`);
+  printDiagnostics("tests start");
   project.provide("mongoUrl", replicaSet.getUri());
   return async () => {
+    printDiagnostics("tests end");
     await replicaSet.stop();
   };
 }
