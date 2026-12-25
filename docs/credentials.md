@@ -443,6 +443,20 @@ OAuth access tokens are refreshed automatically when they are expired and the pr
 refresh token. Refreshed credentials are written back to the selected Node runtime database, using
 encryption when `OOMOL_CONNECT_ENCRYPTION_KEY` is configured.
 
+Google can also refuse an access token that has not expired, for example after the user removes the
+app's access. When an action or proxy request to a Google API host answers 401 to the connection's
+current token, the runtime refreshes once and sends that one HTTP request again (never the whole
+action, and never a streamed body):
+
+| Refresh result                        | Response                                                     | Connection        |
+| ------------------------------------- | ------------------------------------------------------------ | ----------------- |
+| A new token, and the request succeeds | the normal result                                            | `active`          |
+| `invalid_grant`                       | `oauth_reauth_required`                                      | `reauth_required` |
+| Any other failure                     | `oauth_token_refresh_failed`                                 | `active`          |
+| A new token, still refused            | `authorization_failed`, naming a possibly missing permission | `active`          |
+
+Triggers and other providers do not do this.
+
 If a token is expired and no refresh token is available, reconnect the provider from the local
 runtime. Providers such as Google may require authorization parameters that request offline access;
 provider definitions should include those parameters when refresh tokens are expected.

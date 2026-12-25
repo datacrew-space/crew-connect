@@ -1,5 +1,5 @@
 // Added for crew-connect. See NOTICE.md.
-import type { StoredLocalConnection } from "../../connection-store.ts";
+import type { StoredLocalConnection, IConnectionStore } from "../../connection-store.ts";
 import type { ResolvedCredential } from "../../core/types.ts";
 import type { RuntimeActionHttpResult } from "../api/runtime-api.ts";
 import type { ISecretCodec } from "../secrets/secret-codec-core.ts";
@@ -37,6 +37,15 @@ function expiredOAuth(): OAuthCredential {
     expiresAt: "2026-01-01T00:00:00.000Z",
     profile,
     metadata: {},
+  };
+}
+
+function unexpiredOAuth(accessToken: string, authorizationId = "first"): OAuthCredential {
+  return {
+    ...expiredOAuth(),
+    accessToken,
+    expiresAt: "2099-01-01T00:00:00.000Z",
+    metadata: { oauthAuthorizationId: authorizationId },
   };
 }
 
@@ -93,6 +102,62 @@ const races = 8;
  * The stored behaviour every persistent backend of `RuntimeDatabase` must share, including what happens when two
  * conflicting operations run at once.
  */
+/** Google keeps the refresh token, so two servers that refresh at once differ only by access token. */
+export async function expectLosingRefreshKeepsTheWinner(
+  first: IConnectionStore,
+  second: IConnectionStore,
+): Promise<void> {
+  const stored = await first.set(owner, "example", "work", unexpiredOAuth("access-0"));
+  let issued = 0;
+  let started: () => void = () => {};
+  const bothStarted = new Promise<void>((resolve) => (started = resolve));
+  const renew = (store: IConnectionStore): Promise<OAuthCredential | undefined> =>
+    new CredentialResolver({
+      store,
+      isGoogleOAuth: () => true,
+      oauthCredentials: {
+        refresh: async (_service, current) => {
+          const accessToken = `access-${++issued}`;
+          if (issued === 2) started();
+          await bothStarted;
+          return { ...current, accessToken };
+        },
+      },
+    }).renewRejected(stored, stored.credential as OAuthCredential);
+
+  const renewed = await Promise.all([renew(first), renew(second)]);
+
+  const saved = (await first.get(owner, "example", "work")) as StoredLocalConnection;
+  const { accessToken } = saved.credential as OAuthCredential;
+  expect(renewed.map((credential) => credential?.accessToken)).toEqual([accessToken, accessToken]);
+  expect(issued).toBe(2);
+}
+
+/** The owner reconnects while a refused token is being refreshed: whatever the refresh answers, theirs stands. */
+export async function expectReconnectDuringRefreshToStand(store: IConnectionStore): Promise<void> {
+  const reconnected = unexpiredOAuth("reconnected", "second");
+  for (const answer of ["a new token", "grant gone"]) {
+    const stored = await store.set(owner, "example", "work", unexpiredOAuth("access-0", "first"));
+    const resolver = new CredentialResolver({
+      store,
+      isGoogleOAuth: () => true,
+      oauthCredentials: {
+        refresh: async (_service, current) => {
+          await store.set(owner, "example", "work", reconnected);
+          if (answer === "grant gone") throw new ConnectionError("oauth_reauth_required", "Gone.");
+          return { ...current, accessToken: "access-1" };
+        },
+      },
+    });
+
+    const renewal = resolver.renewRejected(stored, stored.credential as OAuthCredential);
+
+    if (answer === "grant gone") await expect(renewal).resolves.toBeUndefined();
+    else await expect(renewal).rejects.toMatchObject({ code: "connection_not_found" });
+    expect(await store.get(owner, "example", "work")).toMatchObject({ credential: reconnected });
+  }
+}
+
 export function runtimeDatabaseTests(open: OpenRuntimeDatabase): void {
   const handles: NodeRuntimeDatabase[] = [];
   const connect = async (options: Parameters<OpenRuntimeDatabase>[0] = {}): Promise<NodeRuntimeDatabase> => {
@@ -211,6 +276,14 @@ export function runtimeDatabaseTests(open: OpenRuntimeDatabase): void {
         expect((saved!.credential as OAuthCredential).metadata).not.toHaveProperty("oauthReauthRequired");
       },
     );
+
+    it("keeps the first saved token when two servers refresh a refused Google token at once", async () => {
+      await expectLosingRefreshKeepsTheWinner((await connect()).connectionStore, (await connect()).connectionStore);
+    });
+
+    it("keeps a reconnect that happened while a refused token was being refreshed", async () => {
+      await expectReconnectDuringRefreshToStand((await connect()).connectionStore);
+    });
 
     it("never leaves a connection behind a disconnect that raced a write", async () => {
       const database = await connect();

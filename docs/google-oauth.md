@@ -58,6 +58,9 @@ metadata part and `text/markdown` as the media part's type. The `googledrive.fil
 Actions and the proxy answer HTTP 403 with the error code `insufficient_scope`. The connection stays usable; connect
 again with the scope added.
 
+Google can also answer 401 for a missing permission. The token is then refreshed once; if the new one is refused too,
+the error is `authorization_failed`, says the permission may be missing, and the connection stays usable.
+
 ## Limits
 
 - Publishing status "Testing": up to 100 test users, and an authorization expires 7 days after consent
