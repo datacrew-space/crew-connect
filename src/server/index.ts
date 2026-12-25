@@ -106,12 +106,12 @@ async function main(): Promise<void> {
     oauthResultOrigins: parseOAuthResultOrigins(process.env.OOMOL_CONNECT_OAUTH_RESULT_ORIGINS),
     postgres:
       databaseUrl && databaseBackend === "postgresql"
-      ? {
-          connectionString: databaseUrl,
-          poolMax: databasePoolMax,
-          connectionTimeoutMs: databaseConnectTimeoutMs,
-        }
-      : undefined,
+        ? {
+            connectionString: databaseUrl,
+            poolMax: databasePoolMax,
+            connectionTimeoutMs: databaseConnectTimeoutMs,
+          }
+        : undefined,
     mongo:
       databaseUrl && databaseBackend === "mongodb"
         ? {
