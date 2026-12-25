@@ -224,8 +224,11 @@ export async function createConnectorRuntime(options: ConnectorRuntimeOptions): 
       oauthCloseDelaySeconds,
       oauthResultOrigins,
     });
-    saasCleanup.start();
-    triggerMaintenance.start();
+    // Their timers read stores that a backend without the disabled groups refuses.
+    if (!database.withoutDisabledGroups) {
+      saasCleanup.start();
+      triggerMaintenance.start();
+    }
     const shutdown = new AbortController();
     const pending = new Set<Promise<Response>>();
     let closing: Promise<void> | undefined;

@@ -7,7 +7,7 @@ import type { IProviderLoader } from "../providers/provider-loader.ts";
 import type { SaasOAuthService } from "../saas/saas-oauth-service.ts";
 import type { ISecretCodec } from "../server/secrets/secret-codec-core.ts";
 import type {
-  ConnectionRequestStore,
+  IConnectionRequestStore,
   PendingConnectionRequest,
   ConnectionRequest,
 } from "../server/storage/connection-request-store.ts";
@@ -79,7 +79,7 @@ export interface OAuthFlowServiceOptions {
   connections: ConnectionService;
   providerLoader: IProviderLoader;
   states: IOAuthStateStore;
-  requests: ConnectionRequestStore;
+  requests: IConnectionRequestStore;
   stateMaxAgeMs?: number;
   saasOAuth?: SaasOAuthService;
   secretCodec?: ISecretCodec;
@@ -104,7 +104,7 @@ export class OAuthFlowService {
   private readonly connections: ConnectionService;
   private readonly providerLoader: IProviderLoader;
   private readonly states: IOAuthStateStore;
-  private readonly requests: ConnectionRequestStore;
+  private readonly requests: IConnectionRequestStore;
   private readonly stateMaxAgeMs: number;
   private readonly saasOAuth?: SaasOAuthService;
   private readonly secretCodec?: ISecretCodec;

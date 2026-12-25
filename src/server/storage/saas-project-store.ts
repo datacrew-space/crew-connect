@@ -72,6 +72,9 @@ export function queueSaasRequests(where: string, values: RequestStatement["value
   };
 }
 
+/** The SaaS store contract, without the SQL implementation's private state. */
+export type ISaasProjectStore = Pick<SaasProjectStore, keyof SaasProjectStore>;
+
 /** Persistent project identity, default sources and ordinary account deletion work. */
 export class SaasProjectStore {
   private readonly transaction: RequestTransaction;

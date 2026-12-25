@@ -82,8 +82,10 @@ This project is a fork of oomol-lab/open-connector v1.9.4. These upstream files 
 - `src/providers/drawio_mcp/executors.test.ts`
 - `src/providers/moneyforward_mcp/executors.test.ts`
 - `src/saas/saas-cleanup-service.test.ts`
+- `src/saas/saas-cleanup-service.ts`
 - `src/saas/saas-execution-service.test.ts`
 - `src/saas/saas-oauth-service.ts`
+- `src/saas/saas-project-service.ts`
 - `src/server/actions/action-runner.test.ts`
 - `src/server/actions/action-runner.ts`
 - `src/server/api/auth.test.ts`
@@ -120,6 +122,7 @@ This project is a fork of oomol-lab/open-connector v1.9.4. These upstream files 
 - `src/server/storage/postgres/integration.test.ts`
 - `src/server/storage/postgres/runtime-store.test.ts`
 - `src/server/storage/postgres/runtime-store.ts`
+- `src/server/storage/runtime-database.ts`
 - `src/server/storage/runtime-sql.ts`
 - `src/server/storage/runtime-store.ts`
 - `src/server/storage/runtime-token-service.test.ts`

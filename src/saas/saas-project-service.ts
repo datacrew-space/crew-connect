@@ -1,6 +1,7 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CatalogStore, RuntimeProviderDefinition } from "../catalog-store.ts";
 import type { ISecretCodec } from "../server/secrets/secret-codec-core.ts";
-import type { ManagedProject, SaasProjectStore } from "../server/storage/saas-project-store.ts";
+import type { ISaasProjectStore, ManagedProject } from "../server/storage/saas-project-store.ts";
 import type { SaasProviderConfig } from "./saas-client.ts";
 
 import { normalizeSaasBaseUrl, SaasClient, SaasError } from "./saas-client.ts";
@@ -25,7 +26,7 @@ export type OAuthSource =
 
 export interface SaasProjectServiceOptions {
   catalog: CatalogStore;
-  store: SaasProjectStore;
+  store: ISaasProjectStore;
   secretCodec: ISecretCodec;
   configuredOrigin?: string;
   client?: SaasClient;

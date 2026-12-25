@@ -69,6 +69,9 @@ export interface SaasCandidate {
 /** Executes all statements atomically; each result contains its RETURNING/SELECT rows. */
 export type RequestTransaction = (statements: RequestStatement[]) => Promise<RuntimeRow[][]>;
 
+/** The request lifecycle every backend provides, without the SQL implementation's private state. */
+export type IConnectionRequestStore = Pick<ConnectionRequestStore, keyof ConnectionRequestStore>;
+
 /** Shared SQL lifecycle for SQLite, PostgreSQL and D1. Secrets use the runtime's codec. */
 export class ConnectionRequestStore {
   private readonly transaction: RequestTransaction;
