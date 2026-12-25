@@ -7,8 +7,10 @@ import type { PendingConnectionRequest } from "./connection-request-store.ts";
 import type { NodeRuntimeDatabase } from "./node-runtime-database.ts";
 import type { RunLog } from "./runtime-store.ts";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectionError } from "../../connection-error.ts";
+import { createGuardedFetch } from "../../core/guarded-fetch.ts";
+import { TokenRenewal, withTokenRenewal } from "../../core/token-renewal.ts";
 import { CredentialResolver } from "../../credential-resolver.ts";
 import { migratedOwnerId as owner } from "../../owner.ts";
 import { AesGcmSecretCodec } from "../secrets/secret-codec.ts";
@@ -354,6 +356,39 @@ export function runtimeDatabaseTests(open: OpenRuntimeDatabase): void {
         expect((saved!.credential as OAuthCredential).metadata).not.toHaveProperty("oauthReauthRequired");
       },
     );
+
+    // No Google action streams a request body today, so this drives the guarded fetch directly.
+    it("sends a refused streamed body once, and still saves the refreshed token", async () => {
+      const store = (await connect()).connectionStore;
+      const stored = await store.set(owner, "example", "work", {
+        ...expiredOAuth(),
+        expiresAt: "2099-01-01T00:00:00.000Z",
+      });
+      const spent = stored.credential as OAuthCredential;
+      const resolver = new CredentialResolver({
+        store,
+        oauthCredentials: { refresh: async (_service, current) => ({ ...current, accessToken: "access-1" }) },
+      });
+      const transport = vi.fn<typeof fetch>(async () => new Response(null, { status: 401 }));
+      const guarded = createGuardedFetch({ fetch: transport });
+
+      const response = await withTokenRenewal(
+        new TokenRenewal(spent, () => resolver.renewRejected(stored, spent)),
+        () =>
+          guarded("https://www.googleapis.com/upload", {
+            method: "POST",
+            headers: { authorization: "Bearer access-0" },
+            body: new Blob(["content"]).stream(),
+            duplex: "half",
+          } as RequestInit),
+      );
+
+      expect(response.status).toBe(401);
+      expect(transport).toHaveBeenCalledTimes(1);
+      await expect(store.get(owner, "example", "work")).resolves.toMatchObject({
+        credential: { accessToken: "access-1" },
+      });
+    });
 
     it("keeps a reconnect that happened while a refused token was being refreshed", async () => {
       await expectReconnectDuringRefreshToStand((await connect()).connectionStore);

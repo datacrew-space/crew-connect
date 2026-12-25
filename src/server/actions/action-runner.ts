@@ -192,10 +192,11 @@ export class ActionRunner {
         const renewal = connection.kind === "local" ? connection.renewal : undefined;
         if (renewal) {
           result = renewal.explain(result);
-          if (!result.ok && renewal.failure) failureKind = connectionExecutionError(renewal.failure).kind;
         }
         if (input.signal?.aborted) {
           result = cancelledExecutionResult();
+        } else if (!result.ok && renewal?.failure) {
+          failureKind = connectionExecutionError(renewal.failure).kind;
         }
       } catch (error) {
         if (input.signal?.aborted) {

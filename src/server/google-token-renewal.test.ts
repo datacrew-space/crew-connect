@@ -1,4 +1,5 @@
 // Added for crew-connect. See NOTICE.md.
+import type { ProviderHttpDispatchOptions } from "../core/provider-http-dispatch.ts";
 import type { ConnectorRuntime, ConnectorRuntimeOptions } from "./connector-runtime.ts";
 
 import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -44,6 +45,7 @@ class StandIn {
   sent = 0;
   revoked = false;
   tokenOutage = false;
+  tokenUnreachable = false;
   /** Holds the answer to a refresh until it resolves. */
   holdRefresh?: Promise<void>;
   onRejected: () => void = () => {};
@@ -88,6 +90,7 @@ class StandIn {
     if (body.includes("grant_type=refresh_token")) {
       this.refreshes += 1;
       await this.holdRefresh;
+      if (this.tokenUnreachable) throw new TypeError("fetch failed");
       if (this.tokenOutage) return Response.json({ error: "backend_error" }, { status: 500 });
       if (this.revoked) return Response.json({ error: "invalid_grant" }, { status: 400 });
     }
@@ -142,11 +145,15 @@ interface Answer {
 }
 
 describe.each(["sqlite", "mongo"])("a Google access token rejected before it expires (%s)", (storage) => {
-  async function start(service: string): Promise<{ google: StandIn; linked: Linked }> {
+  async function start(
+    service: string,
+    providerHttpDispatch?: ProviderHttpDispatchOptions,
+  ): Promise<{ google: StandIn; linked: Linked }> {
     const google = new StandIn();
     google.install();
     runtime = await createConnectorRuntime({
       ...(await fixture()),
+      providerHttpDispatch,
       ...(storage === "mongo" ? { mongo: { connectionString: testMongoUrl() } } : {}),
     });
     const linked = await link(service);
@@ -229,6 +236,36 @@ describe.each(["sqlite", "mongo"])("a Google access token rejected before it exp
 
     expect(answer.status).toBe(409);
     expect(answer.body.errorCode).toBe("oauth_token_refresh_failed");
+    expect(await status()).toBe("active");
+  });
+
+  it.each(["action", "proxy"])(
+    "leaves the connection active when the token endpoint cannot be reached (%s)",
+    async (kind) => {
+      const { google, linked } = await start("googledrive");
+      google.dropTokens();
+      google.tokenUnreachable = true;
+
+      const answer = await (kind === "action" ? getFile : proxyFile)(linked);
+
+      expect(answer.body.errorCode).toBe("oauth_token_refresh_failed");
+      expect(await status()).toBe("active");
+    },
+  );
+
+  it.each(["action", "proxy"])("reports a refresh that the host did not admit as rate limited (%s)", async (kind) => {
+    let denying = false;
+    const { google, linked } = await start("googledrive", {
+      beforeAttempt: (attempt) => ({ allow: !(denying && attempt.context.operation === "oauth") }),
+    });
+    google.dropTokens();
+    denying = true;
+
+    const answer = await (kind === "action" ? getFile : proxyFile)(linked);
+
+    expect(answer.status).toBe(429);
+    expect(answer.body.errorCode).toBe("rate_limited");
+    expect(google.refreshes).toBe(0);
     expect(await status()).toBe("active");
   });
 
