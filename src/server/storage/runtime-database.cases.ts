@@ -325,6 +325,36 @@ export function runtimeDatabaseTests(open: OpenRuntimeDatabase): void {
       expect(refreshes).toBe(1);
     });
 
+    it.each(["before the refusal", "while its own refresh is refused"])(
+      "takes the token another server saved for a refused one %s",
+      async (when) => {
+        const store = (await connect()).connectionStore;
+        const stored = await store.set(owner, "example", "work", {
+          ...expiredOAuth(),
+          expiresAt: "2099-01-01T00:00:00.000Z",
+        });
+        const spent = stored.credential as OAuthCredential;
+        const save = () => store.updateCredential({ ...stored, credential: { ...spent, accessToken: "access-1" } });
+        if (when === "before the refusal") await save();
+        let refreshes = 0;
+        const resolver = new CredentialResolver({
+          store,
+          oauthCredentials: {
+            refresh: async () => {
+              refreshes += 1;
+              await save();
+              throw new ConnectionError("oauth_reauth_required", "Gone.");
+            },
+          },
+        });
+
+        await expect(resolver.renewRejected(stored, spent)).resolves.toMatchObject({ accessToken: "access-1" });
+        expect(refreshes).toBe(when === "before the refusal" ? 0 : 1);
+        const saved = await store.get(owner, "example", "work");
+        expect((saved!.credential as OAuthCredential).metadata).not.toHaveProperty("oauthReauthRequired");
+      },
+    );
+
     it("keeps a reconnect that happened while a refused token was being refreshed", async () => {
       await expectReconnectDuringRefreshToStand((await connect()).connectionStore);
     });
