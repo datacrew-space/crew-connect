@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ProviderErrorCode } from "../../core/provider-error-codes.ts";
 import type {
   CredentialValidators,
@@ -20,6 +21,7 @@ import {
   optionalString,
 } from "../../core/cast.ts";
 import { encodePathSegment } from "../../core/request.ts";
+import { readGoogleScopeRefusal } from "../google-scope-refusal.ts";
 import {
   googleBearerProxyAuth,
   googleServiceAccountValidator,
@@ -1415,6 +1417,8 @@ class GmailRequestError extends ProviderRequestError {
 
 async function readGmailError(response: Response): Promise<ProviderRequestError> {
   const text = await readProviderErrorTextBody(response, "gmail error response");
+  const refusal = readGoogleScopeRefusal(response, text);
+  if (refusal) return refusal;
   let error: Record<string, unknown> | undefined;
   try {
     error = optionalRecord(optionalRecord(JSON.parse(text))?.error);

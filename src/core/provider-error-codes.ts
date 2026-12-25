@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 /**
  * The error codes a provider may put in `ProviderRequestError`'s `code`
  * argument. Every other code `mapExecutionErrorStatus` knows is raised by the
@@ -7,6 +8,7 @@
 export const providerErrorCodes = [
   "authorization_failed",
   "insufficient_credit",
+  "insufficient_scope",
   "invalid_input",
   "provider_error",
   "rate_limited",

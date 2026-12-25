@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ConnectionSummary } from "../../connection-service.ts";
 import type { ActionPolicyDecision } from "../../core/action-policy.ts";
 import type { ActionDefinition, JsonSchema } from "../../core/types.ts";

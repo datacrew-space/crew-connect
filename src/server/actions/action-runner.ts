@@ -4,7 +4,13 @@ import type { ConnectionService, ConnectionSummary } from "../../connection-serv
 import type { ActionPolicyDecision, ActionPolicySnapshot } from "../../core/action-policy.ts";
 import type { ExecutionFailureKind } from "../../core/execution-error.ts";
 import type { RuntimeExecutionOptions } from "../../core/runtime-execution.ts";
-import type { RuntimeLogger, ExecutionContext, ExecutionResult, TransitFileWriter } from "../../core/types.ts";
+import type {
+  ActionDefinition,
+  RuntimeLogger,
+  ExecutionContext,
+  ExecutionResult,
+  TransitFileWriter,
+} from "../../core/types.ts";
 import type { ExecutionTarget } from "../../execution-target.ts";
 import type { MarketplaceService } from "../../marketplace/marketplace-service.ts";
 import type { OwnerId } from "../../owner.ts";
@@ -13,6 +19,7 @@ import type { SaasExecutionService } from "../../saas/saas-execution-service.ts"
 import type { IRunLogStore, RunLog, RunLogCaller, RunLogListInput, RunLogPage } from "../storage/runtime-store.ts";
 
 import { ConnectionError } from "../../connection-error.ts";
+import { optionalRecord } from "../../core/cast.ts";
 import { ExecutionError, ExecutionPolicyError } from "../../core/execution-error.ts";
 import { executeAction as executeProviderAction } from "../../core/execution.ts";
 import { withRuntimeExecution } from "../../core/runtime-execution.ts";
@@ -208,6 +215,7 @@ export class ActionRunner {
     }
     const completedAtMs = Date.now();
     const durationMs = completedAtMs - startedAtMs;
+    result = explainScopeRefusal(result, action, connection?.summary?.profile.grantedScopes);
     const auditError = safeRunLogError(result.error);
     const runLog: RunLog = {
       owner: input.owner,
@@ -298,6 +306,34 @@ function cancelledExecutionResult(): ExecutionResult {
     error: {
       code: "execution_cancelled",
       message: "Action execution was cancelled.",
+    },
+  };
+}
+
+/**
+ * When Google refuses for a missing scope without naming it, say which scopes the action declares that the grant
+ * lacks. It is our declaration, not Google's answer, and the message says so.
+ */
+function explainScopeRefusal(
+  result: ExecutionResult,
+  action: Pick<ActionDefinition, "requiredScopes" | "alternativeScopes">,
+  grantedScopes: readonly string[] | undefined,
+): ExecutionResult {
+  if (result.ok || result.error?.code !== "insufficient_scope") return result;
+  const details = optionalRecord(optionalRecord(result.error.details)?.details);
+  if (!Array.isArray(details?.acceptedScopes) || details.acceptedScopes.length > 0) return result;
+  if (action.requiredScopes.length === 0) return result;
+
+  const granted = new Set(grantedScopes ?? []);
+  const sets = [action.requiredScopes, ...(action.alternativeScopes ?? [])];
+  const missing = sets.map((scopes) => scopes.filter((scope) => !granted.has(scope))).filter((set) => set.length > 0);
+  if (missing.length === 0) return result;
+  const options = [...new Set(missing.map((set) => set.join(" and ")))].join("; or ");
+  return {
+    ...result,
+    error: {
+      ...result.error,
+      message: `${result.error.message} Going by this action's declaration, not Google's answer, the connection lacks: ${options}.`,
     },
   };
 }

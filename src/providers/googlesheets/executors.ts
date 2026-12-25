@@ -1,9 +1,11 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CredentialValidators, ProviderExecutors, ProviderProxyExecutor } from "../../core/types.ts";
 import type { IntegrationDefinition } from "../../triggers/common/integration.ts";
 import type { PollDefinition } from "../../triggers/common/poll.ts";
 import type { ProviderActionHandlers } from "../provider-executors.ts";
 import type { OAuthProviderContext } from "../provider-executors.ts";
 
+import { readGoogleProxyError } from "../google-scope-refusal.ts";
 import {
   defineGoogleProviderExecutors,
   googleBearerProxyAuth,
@@ -225,6 +227,7 @@ export const proxy: ProviderProxyExecutor = defineProviderProxy({
   service,
   baseUrl: "https://sheets.googleapis.com/v4",
   auth: googleBearerProxyAuth(googlesheetsOAuthScopes),
+  readError: readGoogleProxyError,
 });
 
 export const triggers: readonly (IntegrationDefinition | PollDefinition)[] = [googleSheetsRowAdded];

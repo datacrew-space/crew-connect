@@ -43,26 +43,9 @@ describe("a Google Drive connection granted drive.file alone", () => {
       ...(storage === "mongo" ? { mongo: { connectionString: testMongoUrl() } } : {}),
     });
 
-    const configured = await send(
-      "/api/oauth/configs/googledrive",
-      { clientId: "fixture-client", clientSecret: "fixture-secret", requestedScopes: [driveFile] },
-      "admin-token",
-      "PUT",
-    );
-    expect(configured.status).toBe(200);
+    const { alias, token } = await connect();
 
-    const attempt = (await (await send("/v1/connections/googledrive/connect", {})).json()).data;
-    const authorizationUrl = new URL(attempt.authorizationUrl);
-    expect(authorizationUrl.searchParams.get("scope")).toBe(driveFile);
-    const state = authorizationUrl.searchParams.get("state")!;
-    expect((await send(`/oauth/callback?state=${encodeURIComponent(state)}&code=fixture-code`)).status).toBe(200);
-    const connections = (await (await send("/v1/connections")).json()).data;
-    expect(connections[0].scopes).toEqual([driveFile]);
-
-    const issued = await send("/api/runtime-tokens", { name: "host", allowedProxies: ["*"] });
-    const { token } = (await issued.json()) as { token: string };
     const boundary = "doc-boundary";
-    const alias: string = connections[0].alias;
     const body = [
       `--${boundary}`,
       "Content-Type: application/json; charset=UTF-8",
@@ -111,6 +94,80 @@ describe("a Google Drive connection granted drive.file alone", () => {
     expect(await exported.json()).toMatchObject({ data: { data: markdown } });
   });
 });
+
+describe("a Google scope refusal", () => {
+  it.each([
+    ["insufficientPermissions", "insufficient_scope"],
+    ["insufficientFilePermissions", "authorization_failed"],
+  ])("answers %s as %s for an action and the proxy, and keeps the connection", async (reason, errorCode) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (input) => {
+        const url = new URL(new Request(input).url);
+        if (url.pathname !== "/drive/v3/files/new-doc") return standIn(url);
+        return Response.json({ error: { message: "upstream words", errors: [{ reason }] } }, { status: 403 });
+      }),
+    );
+    runtime = await createConnectorRuntime(await fixture());
+    const { alias, token } = await connect();
+
+    const action = await send("/v1/actions/googledrive.files.get", { alias, input: { fileId: "new-doc" } }, token);
+    const proxied = await send(
+      "/v1/proxy/googledrive",
+      { alias, endpoint: "/drive/v3/files/new-doc", method: "GET" },
+      token,
+    );
+
+    for (const response of [action, proxied]) {
+      expect(response.status).toBe(403);
+      const answer = await response.json();
+      expect(answer.errorCode).toBe(errorCode);
+      if (errorCode === "insufficient_scope") expect(JSON.stringify(answer)).not.toContain("upstream words");
+    }
+    const after = (await (await send("/v1/connections")).json()).data;
+    expect(after[0].status).toBe("active");
+  });
+
+  it("says which declared scopes are missing when Google names none", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (input) => {
+        const url = new URL(new Request(input).url);
+        if (url.pathname !== "/drive/v3/drives/shared") return standIn(url);
+        return Response.json({ error: { errors: [{ reason: "insufficientPermissions" }] } }, { status: 403 });
+      }),
+    );
+    runtime = await createConnectorRuntime(await fixture());
+    const { alias, token } = await connect();
+
+    const answer = await send("/v1/actions/googledrive.drives.get", { alias, input: { driveId: "shared" } }, token);
+
+    expect((await answer.json()).message).toContain(
+      "Going by this action's declaration, not Google's answer, the connection lacks: " +
+        "https://www.googleapis.com/auth/drive.readonly",
+    );
+  });
+});
+
+async function connect(): Promise<{ alias: string; token: string }> {
+  const configured = await send(
+    "/api/oauth/configs/googledrive",
+    { clientId: "fixture-client", clientSecret: "fixture-secret", requestedScopes: [driveFile] },
+    "admin-token",
+    "PUT",
+  );
+  expect(configured.status).toBe(200);
+  const attempt = (await (await send("/v1/connections/googledrive/connect", {})).json()).data;
+  const authorizationUrl = new URL(attempt.authorizationUrl);
+  expect(authorizationUrl.searchParams.get("scope")).toBe(driveFile);
+  const state = authorizationUrl.searchParams.get("state")!;
+  expect((await send(`/oauth/callback?state=${encodeURIComponent(state)}&code=fixture-code`)).status).toBe(200);
+  const connections = (await (await send("/v1/connections")).json()).data;
+  expect(connections[0].scopes).toEqual([driveFile]);
+  const issued = await send("/api/runtime-tokens", { name: "host", allowedProxies: ["*"] });
+  const { token } = (await issued.json()) as { token: string };
+  return { alias: connections[0].alias, token };
+}
 
 function standIn(url: URL): Response {
   const file = { id: "new-doc", name: "Notes", mimeType: documentType, webViewLink };

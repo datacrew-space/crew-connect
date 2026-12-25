@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type {
   CredentialValidators,
   ExecutionContext,
@@ -8,6 +9,7 @@ import type { ProviderActionHandlers } from "../provider-executors.ts";
 
 import { Buffer } from "node:buffer";
 import { integer, objectArray } from "../../core/cast.ts";
+import { readGoogleProxyError } from "../google-scope-refusal.ts";
 import {
   googleJsonRequest as googleJsonRequestShared,
   googleRequest as googleRequestShared,
@@ -40,24 +42,28 @@ const docsProxy = defineProviderProxy({
   service: "googledocs",
   baseUrl: docsApiBaseUrl,
   auth: { type: "oauth_bearer" },
+  readError: readGoogleProxyError,
 });
 
 const driveProxy = defineProviderProxy({
   service: "googledocs",
   baseUrl: driveApiBaseUrl,
   auth: { type: "oauth_bearer" },
+  readError: readGoogleProxyError,
 });
 
 const googleApiProxy = defineProviderProxy({
   service: "googledocs",
   baseUrl: googleApiBaseUrl,
   auth: { type: "oauth_bearer" },
+  readError: readGoogleProxyError,
 });
 
 const sheetsProxy = defineProviderProxy({
   service: "googledocs",
   baseUrl: sheetsApiBaseUrl,
   auth: { type: "oauth_bearer" },
+  readError: readGoogleProxyError,
 });
 
 type GoogleDocument = Record<string, unknown> & {

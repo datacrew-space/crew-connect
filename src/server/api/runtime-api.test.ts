@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ConnectionSummary } from "../../connection-service.ts";
 import type { RuntimeActionHttpResult } from "./runtime-api.ts";
 
@@ -29,11 +30,12 @@ describe("provider error codes", () => {
     expect(providerErrorCodes).toEqual([
       "authorization_failed",
       "insufficient_credit",
+      "insufficient_scope",
       "invalid_input",
       "provider_error",
       "rate_limited",
     ]);
-    expect(providerErrorCodes.map(actionStatusFor)).toEqual([403, 402, 400, 500, 429]);
+    expect(providerErrorCodes.map(actionStatusFor)).toEqual([403, 402, 403, 400, 500, 429]);
   });
 
   it("leaves the connection and dispatch codes out of a provider's reach", () => {

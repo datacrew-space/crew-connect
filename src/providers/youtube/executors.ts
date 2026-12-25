@@ -1,5 +1,7 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CredentialValidators, ProviderExecutors, ProviderProxyExecutor } from "../../core/types.ts";
 
+import { readGoogleProxyError } from "../google-scope-refusal.ts";
 import { googleJsonRequest } from "../googledrive/runtime-request.ts";
 import { defineOAuthProviderExecutors } from "../provider-executors.ts";
 import { defineProviderProxy, providerProxyEndpointPrefixes } from "../provider-proxy.ts";
@@ -34,4 +36,5 @@ export const proxy: ProviderProxyExecutor = defineProviderProxy({
   baseUrl: "https://www.googleapis.com",
   auth: { type: "oauth_bearer" },
   allowedEndpoint: providerProxyEndpointPrefixes("/youtube/v3", "/upload/youtube/v3"),
+  readError: readGoogleProxyError,
 });
