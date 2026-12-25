@@ -11,6 +11,10 @@ export default defineConfig({
     },
   },
   test: {
+    // The CI runner shares its disk and processors with other jobs. A test that takes under a second there has taken
+    // over 12 s on a busy day, in file, database and subprocess work, so no test can rely on the 5 s default. This is
+    // the limit the slowest suites already set for themselves. A test that hangs still fails, after 30 s.
+    testTimeout: 30_000,
     include: ["src/**/*.test.ts", "scripts/**/*.test.ts", "web/src/**/*.test.ts"],
     setupFiles: ["./vitest.setup.ts"],
     globalSetup: ["./src/server/storage/mongo/test-global-setup.ts"],
