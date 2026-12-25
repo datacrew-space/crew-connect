@@ -2121,15 +2121,18 @@ function connectionManagementPaths(): Record<string, unknown> {
           },
         },
       },
-      responses: consoleResponses({
-        type: "object",
-        properties: {
-          url: { type: "string" },
-          ownerId: { type: "string" },
-          expiresAt: { type: "string", format: "date-time" },
-        },
-        required: ["url", "ownerId", "expiresAt"],
-      }),
+      responses: {
+        ...consoleResponses({
+          type: "object",
+          properties: {
+            url: { type: "string" },
+            ownerId: { type: "string" },
+            expiresAt: { type: "string", format: "date-time" },
+          },
+          required: ["url", "ownerId", "expiresAt"],
+        }),
+        503: jsonResponse({ $ref: "#/components/schemas/ErrorResponse" }),
+      },
     },
   };
   paths["/api/oauth/connection-requests/{id}/sync"] = {

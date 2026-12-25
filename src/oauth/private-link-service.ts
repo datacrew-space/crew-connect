@@ -9,7 +9,7 @@ import type { OAuthFlowService, PreparedLinkAuthorization } from "./oauth-flow-s
 
 import { normalizeConnectionName } from "../connection-service.ts";
 import { isSlackId } from "../server/storage/slack-person-store.ts";
-import { signPrivateLink, verifyPrivateLink } from "./private-link-token.ts";
+import { maxPrivateLinkLength, signPrivateLink, verifyPrivateLink } from "./private-link-token.ts";
 
 const linkKind = "connect";
 const linkVersion = "1";
@@ -112,6 +112,9 @@ export class PrivateLinkService {
       String(expiry),
       Buffer.from(payload).toString("base64url"),
     ]);
+    if (token.length > maxPrivateLinkLength) {
+      throw new PrivateLinkError("invalid_input", "These scopes make the link too long. Ask for fewer at once.");
+    }
     this.options.logger?.info({ service: checked.service, linkId: id }, "private link created");
     return {
       url: `${settings.base}/oauth/link?token=${token}`,

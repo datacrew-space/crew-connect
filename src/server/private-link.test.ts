@@ -40,8 +40,29 @@ const echo: ActionDefinition = {
   outputSchema: { type: "object" },
 };
 
-/** The real GitHub sign-in definition with one stand-in action. */
-const providers: ProviderDefinition[] = [{ ...github, actions: [echo] }];
+const manyScopes = Array.from({ length: 100 }, (_, index) => `scope-${index}-${"x".repeat(80)}`);
+
+/** A provider that declares plain scopes, with no authorization options to pick them by. */
+const plain: ProviderDefinition = {
+  service: "plain",
+  displayName: "Plain",
+  categories: [],
+  authTypes: ["oauth2"],
+  auth: [
+    {
+      type: "oauth2",
+      authorizationUrl: "https://example.com/oauth/authorize",
+      tokenUrl: "https://example.com/oauth/token",
+      scopes: ["read", "write", ...manyScopes],
+      tokenEndpointAuthMethod: "client_secret_post",
+    },
+  ],
+  homepageUrl: "https://example.com",
+  actions: [],
+};
+
+/** The real GitHub sign-in definition with one stand-in action, and the plain provider. */
+const providers: ProviderDefinition[] = [{ ...github, actions: [echo] }, plain];
 
 /** Stands in for GitHub: the code a browser brings back names the account it signed in to. */
 const providerLoader: IProviderLoader = {
@@ -270,7 +291,7 @@ describe.each(backends)("private account links on %s", (backend) => {
   });
 });
 
-describe.each(["SQLite", "MongoDB"] as const)("the private link flow on %s", (backend) => {
+describe.each(backends)("the private link flow on %s", (backend) => {
   it("spends nothing on a GET, however often it is repeated", async () => {
     const { app } = await setUp(backend);
     const token = tokenOf(await createLink(app));
@@ -415,6 +436,28 @@ describe("the private link page and request", () => {
     );
     expect(signIn.authorizationUrl.searchParams.get("scope")).toBe("read:user");
     expect(signIn.authorizationUrl.searchParams.get("redirect_uri")).toBe(`${origin}/oauth/callback`);
+  });
+
+  it("narrows a provider without authorization options to the named scopes", async () => {
+    const { app } = await setUp();
+    await admin(app, "PUT", "/api/oauth/configs/plain", { clientId: "client", clientSecret: "client-secret" });
+
+    const signIn = await startSignIn(app, tokenOf(await createLink(app, { service: "plain", scopes: ["read"] })));
+
+    expect(signIn.authorizationUrl.searchParams.get("scope")).toBe("read");
+  });
+
+  it("refuses to make a link too long to be opened", async () => {
+    const { app } = await setUp();
+    await admin(app, "PUT", "/api/oauth/configs/plain", { clientId: "client", clientSecret: "client-secret" });
+
+    const response = await admin(app, "POST", "/api/oauth/private-links", {
+      ...linkInput,
+      service: "plain",
+      scopes: manyScopes,
+    });
+
+    expect(response.status).toBe(400);
   });
 
   it("carries no name, workspace, user or connection in the clear", async () => {

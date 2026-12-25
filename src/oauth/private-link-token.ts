@@ -5,7 +5,8 @@
  */
 
 const signaturePattern = /^[A-Za-z0-9_-]{43}$/;
-const maxLength = 8_192;
+/** A longer link is never read, so none may be made. */
+export const maxPrivateLinkLength = 8_192;
 const salt = "crew-connect private link";
 const keys = new Map<string, Promise<CryptoKey>>();
 
@@ -45,7 +46,7 @@ export async function signPrivateLink(encryptionKey: string, fields: readonly st
 
 /** The fields of a link whose signature is ours, or undefined. Nothing is read from the link before that. */
 export async function verifyPrivateLink(encryptionKey: string, link: string): Promise<string[] | undefined> {
-  if (link.length > maxLength) return undefined;
+  if (link.length > maxPrivateLinkLength) return undefined;
   const end = link.lastIndexOf(".");
   const signature = link.slice(end + 1);
   if (end < 0 || !signaturePattern.test(signature)) return undefined;
