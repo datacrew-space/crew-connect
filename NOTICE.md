@@ -66,6 +66,7 @@ This project is a fork of oomol-lab/open-connector v1.9.4. These upstream files 
 - `scripts/benchmark-sqlite-token-statements.ts`
 - `scripts/fixtures/headless-host.mjs`
 - `scripts/runtime-data.test.ts`
+- `scripts/runtime-data.ts`
 - `scripts/test-mcp-oauth.py`
 - `src/connection-service.test.ts`
 - `src/connection-service.ts`
@@ -109,6 +110,7 @@ This project is a fork of oomol-lab/open-connector v1.9.4. These upstream files 
 - `src/server/api/trigger-routes.ts`
 - `src/server/cloudflare/mcp-consent-page.ts`
 - `src/server/connector-runtime.test.ts`
+- `src/server/eager-imports.test.ts`
 - `src/server/proxy/proxy-runner.test.ts`
 - `src/server/proxy/proxy-runner.ts`
 - `src/server/storage/connection-request-store.cases.ts`
@@ -118,6 +120,7 @@ This project is a fork of oomol-lab/open-connector v1.9.4. These upstream files 
 - `src/server/storage/d1/runtime-store.test.ts`
 - `src/server/storage/d1/runtime-store.ts`
 - `src/server/storage/idempotency-store.ts`
+- `src/server/storage/node-runtime-database.ts`
 - `src/server/storage/oauth-state-store.ts`
 - `src/server/storage/postgres/integration.test.ts`
 - `src/server/storage/postgres/runtime-store.test.ts`

@@ -14,7 +14,12 @@ import { logger } from "./logger.ts";
 import { resolveServerAssets } from "./server-assets.ts";
 import { assertStartupSecrets } from "./startup-secrets.ts";
 import { createDirectoryMigrationSource } from "./storage/migration-source.ts";
-import { migratePostgresRuntimeDatabase, sqliteMigrationsNotice } from "./storage/node-runtime-database.ts";
+import {
+  databaseUrlBackend,
+  migratePostgresRuntimeDatabase,
+  mongoMigrationsNotice,
+  sqliteMigrationsNotice,
+} from "./storage/node-runtime-database.ts";
 import { DEFAULT_RUN_LIMIT } from "./storage/runtime-store.ts";
 
 setGlobalProxyFromEnv();
@@ -28,6 +33,7 @@ const transitFileTtlSeconds = readPositiveIntegerEnv("OOMOL_CONNECT_TRANSIT_FILE
 const transitFileMaxBytes = readPositiveIntegerEnv("OOMOL_CONNECT_TRANSIT_FILE_MAX_BYTES", 100 * 1024 * 1024);
 const runLimit = readPositiveIntegerEnv("OOMOL_CONNECT_RUN_LIMIT", DEFAULT_RUN_LIMIT);
 const databaseUrl = optionalEnv("OOMOL_CONNECT_DATABASE_URL");
+const databaseBackend = databaseUrl ? databaseUrlBackend(databaseUrl) : "sqlite";
 const databasePoolMax = readPositiveIntegerEnv("OOMOL_CONNECT_DATABASE_POOL_MAX", 10);
 const databaseConnectTimeoutMs = readPositiveIntegerEnv("OOMOL_CONNECT_DATABASE_CONNECT_TIMEOUT_MS", 10_000);
 const oauthCloseDelaySeconds = readNonNegativeIntegerEnv(
@@ -98,13 +104,22 @@ async function main(): Promise<void> {
     },
     allowedCustomOAuth: parseActionPolicyList(process.env.OOMOL_CONNECT_ALLOWED_CUSTOM_OAUTH),
     oauthResultOrigins: parseOAuthResultOrigins(process.env.OOMOL_CONNECT_OAUTH_RESULT_ORIGINS),
-    postgres: databaseUrl
+    postgres:
+      databaseUrl && databaseBackend === "postgresql"
       ? {
           connectionString: databaseUrl,
           poolMax: databasePoolMax,
           connectionTimeoutMs: databaseConnectTimeoutMs,
         }
       : undefined,
+    mongo:
+      databaseUrl && databaseBackend === "mongodb"
+        ? {
+            connectionString: databaseUrl,
+            poolMax: databasePoolMax,
+            connectionTimeoutMs: databaseConnectTimeoutMs,
+          }
+        : undefined,
     transitFiles: readTransitFileOptions(),
     runLimit,
     lazySchemas:
@@ -128,7 +143,7 @@ async function main(): Promise<void> {
       (info) => {
         logger.info({ url: `http://${hostname}:${info.port}` }, "connect server listening");
         logger.info({ dataDir }, "runtime data directory");
-        logger.info({ backend: databaseUrl ? "postgresql" : "sqlite" }, "runtime database ready");
+        logger.info({ backend: databaseBackend }, "runtime database ready");
       },
     );
 
@@ -150,6 +165,10 @@ function reportFailure(error: unknown): void {
 }
 
 async function runMigrateCommand(): Promise<void> {
+  if (databaseBackend === "mongodb") {
+    logger.info(mongoMigrationsNotice);
+    return;
+  }
   if (!databaseUrl) {
     logger.info(sqliteMigrationsNotice);
     return;
