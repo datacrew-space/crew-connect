@@ -1,6 +1,6 @@
 // Added for crew-connect. See NOTICE.md.
 import { looseArray, optionalRecord, optionalString } from "../core/cast.ts";
-import { ProviderRequestError, readProviderErrorTextBody } from "./provider-runtime.ts";
+import { ProviderDispatchRequestError, ProviderRequestError, readProviderErrorTextBody } from "./provider-runtime.ts";
 
 /** Scope names arrive in an upstream header, so only values shaped like Google scopes are repeated. */
 const plausibleScope =
@@ -56,4 +56,25 @@ function hasScopeReason(body: string): boolean {
   return (
     hasReason(error?.details, "ACCESS_TOKEN_SCOPE_INSUFFICIENT") || hasReason(error?.errors, "insufficientPermissions")
   );
+}
+
+/**
+ * Read an account detail at connect that a narrow grant may not cover: `undefined` when Google refused it for scope,
+ * or refused it and the recorded grant holds none of `readingScopes`. Anything else still fails.
+ */
+export async function readIfGranted<T>(
+  read: () => Promise<T>,
+  recordedScope: unknown,
+  readingScopes: readonly string[],
+): Promise<T | undefined> {
+  try {
+    return await read();
+  } catch (error) {
+    if (!(error instanceof ProviderRequestError) || error instanceof ProviderDispatchRequestError) throw error;
+    if (error.code === "insufficient_scope") return undefined;
+    const granted = optionalString(recordedScope)?.split(/\s+/);
+    const refused = error.status === 401 || error.status === 403;
+    if (refused && granted && !readingScopes.some((scope) => granted.includes(scope))) return undefined;
+    throw error;
+  }
 }

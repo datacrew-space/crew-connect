@@ -1,13 +1,16 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { OAuth2AuthDefinition, ResolvedCredential } from "../core/types.ts";
 import type { IProviderLoader } from "../providers/provider-loader.ts";
 import type { OAuthClientConfigService } from "./oauth-client-config-service.ts";
 import type { OAuthTokenErrorFactory, OAuthTokenResult } from "./oauth-token.ts";
 
 import { ConnectionError } from "../connection-error.ts";
-import { optionalRecord, stringRecord } from "../core/cast.ts";
+import { optionalRecord, optionalString, stringRecord } from "../core/cast.ts";
 import { providerFetch } from "../providers/provider-runtime.ts";
 import { readOAuthClientConfigMetadata } from "./oauth-client-config-service.ts";
 import { expiresAtFromLifetime, requestRefreshToken, requestTokenRevocation } from "./oauth-token.ts";
+
+const googleTokenUrl = "https://oauth2.googleapis.com/token";
 
 type OAuthCredential = Extract<ResolvedCredential, { authType: "oauth2" }>;
 
@@ -93,6 +96,10 @@ export class OAuthCredentialRefreshService implements IOAuthCredentialRefresher 
         ? credential.metadata.expires_in
         : refreshed.metadata.expires_in;
 
+    // Google names what is still granted on a refresh; when it names nothing, the recorded grant stands.
+    const reportsGrant = auth.tokenUrl === googleTokenUrl;
+    const scope = optionalString(refreshed.metadata.scope);
+
     return {
       ...refreshed,
       authType: "oauth2",
@@ -105,10 +112,14 @@ export class OAuthCredentialRefreshService implements IOAuthCredentialRefresher 
       // the stored token would look expired immediately and refresh on every call.
       expiresAt: refreshed.expiresAt ?? expiresAtFromLifetime(expiresIn),
       providerSecret: refreshed.providerSecret ?? credential.providerSecret,
-      profile: credential.profile,
+      profile:
+        reportsGrant && scope
+          ? { ...credential.profile, grantedScopes: scope.split(/\s+/).filter(Boolean) }
+          : credential.profile,
       metadata: {
         ...credential.metadata,
         ...refreshed.metadata,
+        ...(reportsGrant ? { scope: scope ?? credential.metadata.scope } : {}),
         // Refresh rotates tokens within the existing authorization, including legacy absence.
         oauthAuthorizationId: credential.metadata.oauthAuthorizationId,
         expires_in: expiresIn,

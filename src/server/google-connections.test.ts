@@ -14,6 +14,7 @@ const publicOrigin = "https://host.example/connector";
 const driveFile = "https://www.googleapis.com/auth/drive.file";
 const documentType = "application/vnd.google-apps.document";
 const markdown = "# Title\n\nSome **bold** text, caf\u00e9.\n";
+const driveMetadata = "https://www.googleapis.com/auth/drive.metadata.readonly";
 const webViewLink = "https://docs.google.com/document/d/new-doc/edit";
 
 let runtime: ConnectorRuntime | undefined;
@@ -43,7 +44,8 @@ describe("a Google Drive connection granted drive.file alone", () => {
       ...(storage === "mongo" ? { mongo: { connectionString: testMongoUrl() } } : {}),
     });
 
-    const { alias, token } = await connect();
+    const { alias, token, connection } = await connect();
+    expect(connection.scopes).toEqual([driveFile]);
 
     const boundary = "doc-boundary";
     const body = [
@@ -149,24 +151,131 @@ describe("a Google scope refusal", () => {
   });
 });
 
-async function connect(): Promise<{ alias: string; token: string }> {
+const gmailSend = "https://www.googleapis.com/auth/gmail.send";
+const youtubeUpload = "https://www.googleapis.com/auth/youtube.upload";
+
+interface GrantStandIn {
+  /** What the token endpoint reports as granted; a refresh reports `refreshedScope`. */
+  scope: string;
+  refreshedScope?: string;
+  expiresIn?: number;
+  /** Paths Google refuses for insufficient scope. */
+  refused?: string[];
+  channel?: { id: string; title: string };
+}
+
+function stubGoogle(grant: GrantStandIn): string[] {
+  const paths: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>(async (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      paths.push(url.pathname);
+      if (url.href === "https://oauth2.googleapis.com/token") {
+        const refresh = (await request.text()).includes("grant_type=refresh_token");
+        return Response.json({
+          access_token: "fixture-access-token",
+          refresh_token: "fixture-refresh-token",
+          expires_in: grant.expiresIn ?? 3600,
+          scope: refresh ? grant.refreshedScope : grant.scope,
+          token_type: "Bearer",
+        });
+      }
+      if (grant.refused?.includes(url.pathname)) {
+        return Response.json({ error: { errors: [{ reason: "insufficientPermissions" }] } }, { status: 403 });
+      }
+      if (url.pathname === "/youtube/v3/channels") {
+        const { id, title } = grant.channel!;
+        return Response.json({ items: [{ id, snippet: { title } }] });
+      }
+      if (url.pathname === "/oauth2/v3/userinfo") return Response.json({ sub: "person", name: "Person" });
+      if (url.pathname === "/gmail/v1/users/me/messages/send") return Response.json({ id: "sent", threadId: "thread" });
+      return standIn(url);
+    }),
+  );
+  return paths;
+}
+
+describe("narrow and changing Google grants", () => {
+  it("connects Gmail with gmail.send alone and sends", async () => {
+    stubGoogle({ scope: gmailSend, refused: ["/gmail/v1/users/me/profile"] });
+    runtime = await createConnectorRuntime(await fixture("gmail"));
+
+    const { alias, token, connection } = await connect("gmail", [gmailSend]);
+    expect(connection).toMatchObject({ displayName: "Gmail (address unknown)", scopes: [gmailSend] });
+
+    const sent = await send(
+      "/v1/actions/gmail.send_email",
+      { alias, input: { to: "someone@example.com", subject: "Hi", body: "Hello" } },
+      token,
+    );
+    expect(await sent.json()).toMatchObject({ success: true });
+  });
+
+  it("connects YouTube with youtube.upload alone and says the channel is unknown", async () => {
+    stubGoogle({ scope: youtubeUpload, refused: ["/oauth2/v3/userinfo", "/youtube/v3/channels"] });
+    runtime = await createConnectorRuntime(await fixture("youtube"));
+
+    const { connection } = await connect("youtube", [youtubeUpload]);
+
+    expect(connection).toMatchObject({ displayName: "YouTube User (channel unknown)", scopes: [youtubeUpload] });
+  });
+
+  it.each(["sqlite", "mongo"])("shows the chosen YouTube channel (%s)", async (storage) => {
+    stubGoogle({ scope: "openid", channel: { id: "UC123", title: "My\n channel" } });
+    runtime = await createConnectorRuntime({
+      ...(await fixture("youtube")),
+      ...(storage === "mongo" ? { mongo: { connectionString: testMongoUrl() } } : {}),
+    });
+
+    const { connection } = await connect("youtube", null);
+
+    expect(connection.displayName).toBe("My  channel (UC123)");
+  });
+
+  it.each([
+    ["sqlite", "names new scopes", driveMetadata, [driveMetadata]],
+    ["mongo", "names new scopes", driveMetadata, [driveMetadata]],
+    ["sqlite", "names none", undefined, [driveFile]],
+    ["mongo", "names none", undefined, [driveFile]],
+  ])("records the granted scopes after a %s refresh that %s", async (storage, _case, refreshedScope, expected) => {
+    const paths = stubGoogle({ scope: driveFile, refreshedScope, expiresIn: 1 });
+    runtime = await createConnectorRuntime({
+      ...(await fixture()),
+      ...(storage === "mongo" ? { mongo: { connectionString: testMongoUrl() } } : {}),
+    });
+    const { alias, token } = await connect();
+    paths.length = 0;
+
+    await send("/v1/actions/googledrive.files.get", { alias, input: { fileId: "new-doc" } }, token);
+
+    expect(paths).toContain("/token");
+    const after = (await (await send("/v1/connections")).json()).data;
+    expect(after[0].scopes).toEqual(expected);
+  });
+});
+
+async function connect(
+  service = "googledrive",
+  requestedScopes: string[] | null = [driveFile],
+): Promise<{ alias: string; token: string; connection: { displayName: string; scopes: string[] } }> {
   const configured = await send(
-    "/api/oauth/configs/googledrive",
-    { clientId: "fixture-client", clientSecret: "fixture-secret", requestedScopes: [driveFile] },
+    `/api/oauth/configs/${service}`,
+    { clientId: "fixture-client", clientSecret: "fixture-secret", requestedScopes: requestedScopes ?? undefined },
     "admin-token",
     "PUT",
   );
   expect(configured.status).toBe(200);
-  const attempt = (await (await send("/v1/connections/googledrive/connect", {})).json()).data;
+  const attempt = (await (await send(`/v1/connections/${service}/connect`, {})).json()).data;
   const authorizationUrl = new URL(attempt.authorizationUrl);
-  expect(authorizationUrl.searchParams.get("scope")).toBe(driveFile);
+  if (requestedScopes) expect(authorizationUrl.searchParams.get("scope")).toBe(requestedScopes.join(" "));
   const state = authorizationUrl.searchParams.get("state")!;
   expect((await send(`/oauth/callback?state=${encodeURIComponent(state)}&code=fixture-code`)).status).toBe(200);
   const connections = (await (await send("/v1/connections")).json()).data;
-  expect(connections[0].scopes).toEqual([driveFile]);
   const issued = await send("/api/runtime-tokens", { name: "host", allowedProxies: ["*"] });
   const { token } = (await issued.json()) as { token: string };
-  return { alias: connections[0].alias, token };
+  return { alias: connections[0].alias, token, connection: connections[0] };
 }
 
 function standIn(url: URL): Response {
@@ -191,12 +300,12 @@ function standIn(url: URL): Response {
   return new Response("unexpected request", { status: 500 });
 }
 
-async function fixture(): Promise<ConnectorRuntimeOptions> {
+async function fixture(service = "googledrive"): Promise<ConnectorRuntimeOptions> {
   const root = await mkdtemp(join(tmpdir(), "open-connector-drive-"));
   directories.push(root);
   const catalogDir = join(root, "catalog");
   await mkdir(catalogDir);
-  await cp(resolve(import.meta.dirname, "../../catalog/apps/googledrive.json"), join(catalogDir, "googledrive.json"));
+  await cp(resolve(import.meta.dirname, `../../catalog/apps/${service}.json`), join(catalogDir, `${service}.json`));
   return {
     dataDir: join(root, "state"),
     publicOrigin,

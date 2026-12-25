@@ -314,7 +314,14 @@ export const proxy: ProviderProxyExecutor = defineProviderProxy({
 
 export const credentialValidators: CredentialValidators = {
   async oauth2(input, { fetcher }) {
-    const profile = await getProfile("me", input.accessToken, fetcher);
+    let profile: Awaited<ReturnType<typeof getProfile>>;
+    try {
+      profile = await getProfile("me", input.accessToken, fetcher);
+    } catch (error) {
+      // A send-only grant cannot read the mailbox profile, so the account's address is unknown.
+      if (!(error instanceof ProviderRequestError) || error.code !== "insufficient_scope") throw error;
+      return { profile: { displayName: "Gmail (address unknown)" } };
+    }
     return {
       profile: {
         accountId: profile.emailAddress,
