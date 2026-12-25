@@ -268,6 +268,75 @@ curl -s -X POST http://localhost:3000/api/oauth/authorizations \
 
 Protect the selected runtime database like any other store containing API keys or OAuth tokens.
 
+### Private Account Links
+
+An administrator can hand one Slack person a link that connects their own provider account. Each Slack
+workspace and user pair gets one permanent connection owner, created on first use.
+
+```bash
+curl -s -X POST http://localhost:3000/api/oauth/private-links \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"workspaceId":"T0123ABCD","userId":"U0123ABCD","service":"github",
+       "connectionName":"default","scopes":["read:user","repo"],"displayName":"Sam"}'
+```
+
+The answer holds the link (`url`), the owner it connects (`ownerId`) and `expiresAt`. `scopes` is the
+complete list to ask the provider for: nothing is added, so include every scope the provider always
+requires. An OAuth connection that already has this `connectionName` is replaced; a connection of another
+kind under that name, such as an API key, makes the link refused.
+
+The person goes through these steps:
+
+1. The link opens a page that names no person, workspace, provider or connection. It asks them to sign in
+   with Slack.
+2. Slack sends them back. Only when the Slack user id and workspace id are the ones the link was made for
+   does a page name the provider, the person, the workspace, the connection and the scopes.
+3. When they press the button the link is spent and starts one sign-in at the provider, which only that
+   browser can finish.
+
+Any failure before step 3, such as a cancelled or wrong Slack account, leaves the link unused. A link
+expires after 15 minutes and cannot be used twice. The Slack sign-in must finish within 10 minutes, and
+the button must then be pressed within 5.
+
+#### What a link holder can do
+
+Someone who has another person's unused link cannot see whom it is for or what it connects, and cannot use
+it: that takes a Slack sign-in as that person. They can start Slack sign-ins with it, which neither spends
+the link nor shows anything about it.
+
+Nor can someone use their own link to get hold of another person's account. The other person's Slack sign-in
+does not match the link, and a sign-in at the provider that the sender started can be finished only in the
+sender's browser.
+
+Two things remain:
+
+- Sign in with Slack proves the Slack account, not the person at the keyboard. Whoever can sign in to the
+  person's Slack account, or uses a browser already signed in to it, can connect a provider account to that
+  person's owner.
+- A person can be talked into opening a link and connecting an account that is not theirs, such as one whose
+  password someone else gave them. The person's actions then run in that account.
+
+#### Set up Sign in with Slack
+
+In a Slack app (an existing one can be used), under **OAuth & Permissions**, add the redirect URL
+`<origin>/oauth/link/slack/callback`, where `<origin>` is `OOMOL_CONNECT_ORIGIN` with any mount path. The
+sign-in asks for the `openid` scope only. Copy the client id and client secret from **Basic Information**.
+Set the secret the same way as the other secrets, such as `wrangler secret put` on Cloudflare. Neither the
+Slack code nor its tokens are stored.
+
+Private links need:
+
+- `OOMOL_CONNECT_ORIGIN`, set to the public HTTPS origin. HTTP is accepted on loopback only.
+- `OOMOL_CONNECT_ENCRYPTION_KEY`, which also signs the links. Changing it voids links not yet used.
+- `OOMOL_CONNECT_SLACK_CLIENT_ID` and `OOMOL_CONNECT_SLACK_CLIENT_SECRET`, from the Slack app above. No
+  setting turns the Slack check off.
+- An OAuth client for the provider whose redirect URI is `<origin>/oauth/callback`.
+
+Without them the endpoint and the page answer 503 or name what is wrong. Request logs outside this
+runtime, such as a reverse proxy's, can record the link and the codes Slack and the provider send back; keep
+query strings out of them.
+
 ## Selecting A Connection For Execution
 
 The default connection is used when no alias is provided:

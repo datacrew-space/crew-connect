@@ -26,6 +26,7 @@ import {
   ProviderDispatchRequestError,
   withProviderHttpDispatchResult,
 } from "../providers/provider-runtime.ts";
+import { browserBindingHash } from "../server/storage/connection-request-store.ts";
 import { requestAuthorizationCodeToken } from "./oauth-token.ts";
 
 /**
@@ -47,9 +48,36 @@ export interface OAuthAuthorizationStartInput {
 export interface OAuthAuthorizationCompleteInput {
   state: string;
   code: string;
+  /** The secret of a sign-in that is bound to one browser. */
+  browserSecret?: string;
   callbackParameters?: Record<string, string>;
   callbackQuery?: string;
   signal?: AbortSignal;
+}
+
+export interface LinkAuthorizationInput {
+  owner: OwnerId;
+  service: string;
+  connectionName: string;
+  /** Exactly the scopes to ask for. */
+  scopes: string[];
+  /** The only redirect the browser cookie can follow. */
+  redirectUri: string;
+}
+
+/** A sign-in for one browser, checked and not yet saved. */
+export interface PreparedLinkAuthorization {
+  authorizationUrl: string;
+  state: string;
+  browserSecret: string;
+  request: PendingConnectionRequest;
+}
+
+const linkStatePrefix = "link-";
+
+/** True for the state of a sign-in that a private link started. */
+export function isLinkState(state: string): boolean {
+  return state.startsWith(linkStatePrefix);
 }
 
 /**
@@ -187,12 +215,77 @@ export class OAuthFlowService {
     };
   }
 
+  /** Check everything a link sign-in needs and build it, without saving anything. */
+  async prepareLinkAuthorization(input: LinkAuthorizationInput): Promise<PreparedLinkAuthorization> {
+    const { service, scopes } = input;
+    await this.saasOAuth?.assertLocalAuthorization(service);
+    const auth = this.clientConfigs.getOAuthDefinition(service);
+    if (auth.authorizationRequestFields?.scope === false)
+      throw new OAuthFlowError("invalid_input", `${service} does not let a sign-in choose its scopes.`);
+    if (scopes.length === 0 || new Set(scopes).size !== scopes.length)
+      throw new OAuthFlowError("invalid_input", "Name each scope to ask for, once.");
+    const configured = await this.clientConfigs.getConfig(service);
+    if (!configured)
+      throw new OAuthFlowError("oauth_client_config_required", `Configure an OAuth client for ${service} first.`);
+    if (this.clientConfigs.expectedRedirectUri(service, configured) !== input.redirectUri)
+      throw new OAuthFlowError(
+        "invalid_input",
+        `The OAuth client redirect URI for ${service} must be ${input.redirectUri}.`,
+      );
+    let config = configured;
+    if (auth.authorizationOptions) {
+      // Refused rather than added, so the person is shown every scope the provider is asked for.
+      for (const scope of scopes) {
+        const option = auth.authorizationOptions.find((candidate) => candidate.id === scope);
+        if (!option) throw new OAuthFlowError("invalid_input", `${service} does not offer the scope ${scope}.`);
+        const needed = option.requires?.find((required) => !scopes.includes(required));
+        if (needed) throw new OAuthFlowError("invalid_input", `The scope ${scope} also needs ${needed}.`);
+      }
+      const missing = auth.authorizationOptions.find((option) => option.required && !scopes.includes(option.id));
+      if (missing) throw new OAuthFlowError("invalid_input", `${service} always needs the scope ${missing.id}.`);
+    } else {
+      config = this.clientConfigs.normalizeConfig(service, { ...configured, requestedScopes: scopes });
+    }
+    const existing = await this.connections.findStoredConnection(input.owner, service, input.connectionName);
+    if (existing && (existing.source === "saas" || existing.credential.authType !== "oauth2"))
+      throw new OAuthFlowError("unsupported_auth_type", "The connection with this name does not use OAuth.");
+    const { pending, authorizationUrl } = await this.prepareAuthorization(
+      {
+        owner: input.owner,
+        service,
+        connectionName: input.connectionName,
+        authorizationOptionIds: auth.authorizationOptions ? scopes : undefined,
+      },
+      config,
+      `${linkStatePrefix}${crypto.randomUUID()}`,
+    );
+    const browserSecret = randomBytes(32).toString("base64url");
+    return {
+      authorizationUrl,
+      state: pending.state,
+      browserSecret,
+      request: {
+        ...pending,
+        connectionName: input.connectionName,
+        clientConfig: config,
+        connectionRequestId: crypto.randomUUID(),
+        expiresAt: new Date(Date.parse(pending.createdAt) + 10 * 60_000).toISOString(),
+        target: existing ? { id: existing.id, revision: existing.revision } : undefined,
+        browserBindingHash: browserBindingHash(browserSecret),
+      },
+    };
+  }
+
+  async saveLinkAuthorization(prepared: PreparedLinkAuthorization): Promise<void> {
+    await this.requests.create(prepared.request);
+  }
+
   async getConnectionRequest(id: string, owner: OwnerId): Promise<ConnectionRequest | undefined> {
     return this.requests.get(id, owner);
   }
 
-  async rejectAuthorization(state: string, denied: boolean): Promise<string | undefined> {
-    const pending = await this.requests.claim(state);
+  async rejectAuthorization(state: string, denied: boolean, browserSecret?: string): Promise<string | undefined> {
+    const pending = await this.requests.claim(state, browserSecret);
     if (!pending) return undefined;
     await this.requests.fail(
       pending.connectionRequestId,
@@ -220,6 +313,7 @@ export class OAuthFlowService {
   private async prepareAuthorization(
     input: OAuthAuthorizationStartInput,
     requestConfig?: OAuthClientConfig,
+    state: string = crypto.randomUUID(),
   ): Promise<{ pending: OAuthAuthorizationState; authorizationUrl: string }> {
     const { service } = input;
     const connectionName = normalizeConnectionName(input.connectionName);
@@ -236,7 +330,6 @@ export class OAuthFlowService {
     }
 
     const now = new Date();
-    const state = crypto.randomUUID();
     const pkceCodeVerifier = auth.pkce ? createPkceCodeVerifier() : undefined;
     const authorizationScopes = resolveAuthorizationScopes(
       auth,
@@ -292,7 +385,7 @@ export class OAuthFlowService {
   async completeAuthorization(
     input: OAuthAuthorizationCompleteInput,
   ): Promise<{ service: string; connected: true; returnUri?: string }> {
-    const request = await this.requests.claim(input.state);
+    const request = await this.requests.claim(input.state, input.browserSecret);
     const pending = request ?? (await this.states.take(input.state));
     if (!pending || typeof pending.retirementGeneration !== "string") {
       throw new OAuthFlowError("invalid_oauth_state", "OAuth state is missing or expired.");

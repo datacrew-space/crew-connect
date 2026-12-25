@@ -8,6 +8,7 @@ import type { RuntimeLogger, TransitFileUpload } from "../core/types.ts";
 import type { MarketplaceService } from "../marketplace/marketplace-service.ts";
 import type { OAuthClientConfigService } from "../oauth/oauth-client-config-service.ts";
 import type { OAuthFlowService } from "../oauth/oauth-flow-service.ts";
+import type { PrivateLinkService } from "../oauth/private-link-service.ts";
 import type { IProviderLoader } from "../providers/provider-loader.ts";
 import type { SaasExecutionService } from "../saas/saas-execution-service.ts";
 import type { SaasOAuthService } from "../saas/saas-oauth-service.ts";
@@ -43,6 +44,7 @@ import { createMarketplaceRoutes } from "./api/marketplace-routes.ts";
 import { createMcpRoutes, loadMcpModule } from "./api/mcp-routes.ts";
 import { createPolicyRoutes } from "./api/policy-routes.ts";
 import { createPolicySnapshotProvider } from "./api/policy-snapshot.ts";
+import { createPrivateLinkRoutes } from "./api/private-link-routes.ts";
 import { createRouteClassGate } from "./api/route-classes.ts";
 import { createRunLogRoutes } from "./api/run-log-routes.ts";
 import { executionFailureStatus } from "./api/runtime-api.ts";
@@ -78,6 +80,7 @@ export interface IConnectServerOptions {
   connections: ConnectionService;
   oauthClientConfigs: OAuthClientConfigService;
   oauthFlow: OAuthFlowService;
+  privateLinks?: PrivateLinkService;
   runtimeTokens: RuntimeTokenService;
   actions: ActionRunner;
   triggers?: TriggerRunner;
@@ -294,6 +297,7 @@ export class ConnectServer {
       createConsoleOAuthRoutes({
         connections: this.options.connections,
         oauthFlow: this.options.oauthFlow,
+        privateLinks: this.options.privateLinks,
         oauthClientConfigs: this.options.oauthClientConfigs,
         saasProject: this.options.saasProject,
         logger: this.options.logger,
@@ -301,6 +305,10 @@ export class ConnectServer {
         oauthResultOrigins: this.options.oauthResultOrigins,
       }),
     );
+
+    if (this.options.privateLinks) {
+      app.route("/", createPrivateLinkRoutes({ privateLinks: this.options.privateLinks, logger: this.options.logger }));
+    }
 
     // Without a console the API owns every unknown path; a console host layers its fallback over these 404s.
     if (this.options.registerStaticRoutes && this.options.mountDisabledRoutes) this.options.registerStaticRoutes(app);

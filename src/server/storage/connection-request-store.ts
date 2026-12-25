@@ -6,6 +6,7 @@ import type { OwnerId } from "../../owner.ts";
 import type { ISecretCodec } from "../secrets/secret-codec-core.ts";
 import type { RuntimeRow } from "./runtime-sql.ts";
 
+import { createHash, timingSafeEqual } from "node:crypto";
 import { initializeRetirement, lockRetirement, retirementMatches } from "./connection-retirement.ts";
 import { queueSaasConnections, queueSaasRequests } from "./saas-project-store.ts";
 
@@ -27,6 +28,22 @@ export interface PendingConnectionRequest extends OAuthAuthorizationState {
   expiresAt: string;
   returnUri?: string;
   target?: Pick<StoredConnection, "id" | "revision">;
+  /** Hash of the secret held by the one browser that may claim this request. Absent: any callback may. */
+  browserBindingHash?: string;
+}
+
+/** What a pending request keeps of its browser secret. */
+export function browserBindingHash(secret: string): string {
+  return createHash("sha256").update(secret).digest("base64url");
+}
+
+/** Whether a claim presenting `secret` may act on `pending`. */
+export function matchesBrowserBinding(pending: PendingConnectionRequest, secret: string | undefined): boolean {
+  if (pending.browserBindingHash === undefined) return true;
+  if (secret === undefined) return false;
+  const expected = Buffer.from(pending.browserBindingHash);
+  const actual = Buffer.from(browserBindingHash(secret));
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
 export interface RequestStatement {
@@ -139,16 +156,26 @@ export class ConnectionRequestStore {
     };
   }
 
-  async claim(state: string): Promise<PendingConnectionRequest | undefined> {
-    const [[row]] = await this.transaction([
+  /**
+   * Take a pending request for one callback. A browser-bound request is left untouched unless `browserSecret`
+   * matches, so every caller that changes a request has proved it holds the browser first.
+   */
+  async claim(state: string, browserSecret?: string): Promise<PendingConnectionRequest | undefined> {
+    const claimable = "kind = 'local' and state = ? and phase = 'pending' and expires_at > ?";
+    const values = [state, new Date().toISOString()];
+    const [[found]] = await this.transaction([
+      { sql: `select value from connection_requests where ${claimable}`, values },
+    ]);
+    if (!found) return undefined;
+    const pending = JSON.parse(await this.secretCodec.decode(found.value as string)) as PendingConnectionRequest;
+    if (!matchesBrowserBinding(pending, browserSecret)) return undefined;
+    const [[claimed]] = await this.transaction([
       {
-        sql: "update connection_requests set phase = 'processing', updated_at = ? where kind = 'local' and state = ? and phase = 'pending' and expires_at > ? returning value",
-        values: [Date.now(), state, new Date().toISOString()],
+        sql: `update connection_requests set phase = 'processing', updated_at = ? where ${claimable} returning id`,
+        values: [Date.now(), ...values],
       },
     ]);
-    return row
-      ? (JSON.parse(await this.secretCodec.decode(row.value as string)) as PendingConnectionRequest)
-      : undefined;
+    return claimed ? pending : undefined;
   }
 
   async fail(id: string, errorCode: string, errorMessage: string): Promise<void> {

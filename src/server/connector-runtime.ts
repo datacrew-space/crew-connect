@@ -75,6 +75,10 @@ export interface ConnectorRuntimeOptions {
   publicOriginConfigured?: boolean;
   /** Encrypts stored credentials, OAuth client configuration, pending OAuth state and replayed action responses. Omit to store them in plain text. */
   encryptionKey?: string;
+  /** Client id of the Slack app that private links sign people in with. */
+  slackClientId?: string;
+  /** Client secret of that app. Without both values private links are refused. */
+  slackClientSecret?: string;
   /** Bearer token required for management requests such as connections, OAuth clients and policies. Omit to leave them open. */
   adminToken?: string;
   /** Static bearer token for the /v1 and /mcp execution API. JWT verification and console-issued tokens are the alternatives. */
@@ -225,6 +229,9 @@ export async function createConnectorRuntime(options: ConnectorRuntimeOptions): 
       publicOrigin,
       configuredOrigin: options.publicOriginConfigured === false ? undefined : publicOrigin,
       secretCodec,
+      encryptionKey: options.encryptionKey,
+      slackClientId: options.slackClientId,
+      slackClientSecret: options.slackClientSecret,
       adminToken: options.adminToken,
       runtimeToken: options.runtimeToken,
       requireRuntimeAuth: options.requireRuntimeAuth,

@@ -18,6 +18,7 @@ import { MarketplaceService } from "../marketplace/marketplace-service.ts";
 import { OAuthClientConfigService } from "../oauth/oauth-client-config-service.ts";
 import { OAuthCredentialRefreshService } from "../oauth/oauth-credential-refresh-service.ts";
 import { OAuthFlowService } from "../oauth/oauth-flow-service.ts";
+import { PrivateLinkService } from "../oauth/private-link-service.ts";
 import { SaasCleanupService } from "../saas/saas-cleanup-service.ts";
 import { SaasClient } from "../saas/saas-client.ts";
 import { SaasExecutionService } from "../saas/saas-execution-service.ts";
@@ -41,6 +42,11 @@ export interface ConnectAppOptions {
   publicOrigin: string;
   configuredOrigin?: string;
   secretCodec: ISecretCodec;
+  /** The key behind `secretCodec`. Private links are signed with a key derived from it. */
+  encryptionKey?: string;
+  /** The Slack app a private link's person signs in with. Without both values private links are off. */
+  slackClientId?: string;
+  slackClientSecret?: string;
   adminToken?: string;
   runtimeToken?: string;
   eventVerifyToken?: string;
@@ -152,6 +158,29 @@ export async function createConnectApp(options: ConnectAppOptions): Promise<Conn
     deploymentPolicy: options.actionPolicy ?? new ExecutionPolicyService(),
     logger: options.logger,
   });
+  const oauthFlow = new OAuthFlowService({
+    clientConfigs: oauthClientConfigs,
+    connections,
+    providerLoader: options.providerLoader,
+    states: options.runtimeDatabase.oauthStateStore,
+    requests: options.runtimeDatabase.connectionRequestStore,
+    secretCodec: options.secretCodec,
+    isCustomClientConfigAllowed,
+    saasOAuth: disabledGroups ? saasOAuth : undefined,
+  });
+  const privateLinks = new PrivateLinkService({
+    catalog: options.catalog,
+    oauthFlow,
+    people: options.runtimeDatabase.slackPersonStore,
+    spentLinks: options.runtimeDatabase.spentLinkStore,
+    slackSignIns: options.runtimeDatabase.slackSignInStore,
+    slackClientId: options.slackClientId,
+    slackClientSecret: options.slackClientSecret,
+    secretCodec: options.secretCodec,
+    encryptionKey: options.encryptionKey,
+    configuredOrigin: options.configuredOrigin,
+    logger: options.logger,
+  });
   return {
     triggerMaintenance,
     saasCleanup: new SaasCleanupService({
@@ -170,16 +199,8 @@ export async function createConnectApp(options: ConnectAppOptions): Promise<Conn
       providerLoader: options.providerLoader,
       connections,
       oauthClientConfigs,
-      oauthFlow: new OAuthFlowService({
-        clientConfigs: oauthClientConfigs,
-        connections,
-        providerLoader: options.providerLoader,
-        states: options.runtimeDatabase.oauthStateStore,
-        requests: options.runtimeDatabase.connectionRequestStore,
-        secretCodec: options.secretCodec,
-        isCustomClientConfigAllowed,
-        saasOAuth: disabledGroups ? saasOAuth : undefined,
-      }),
+      oauthFlow,
+      privateLinks,
       actions,
       triggers,
       triggerMaintenance,

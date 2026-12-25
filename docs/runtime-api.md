@@ -509,6 +509,8 @@ These endpoints power the Web Console, examples, and setup scripts:
 - `DELETE /api/oauth/configs/:service`
 - `POST /api/oauth/authorizations`
 - `GET /oauth/callback`
+- `POST /api/oauth/private-links` — makes a [private account link](credentials.md#private-account-links).
+  `GET /oauth/link` and `POST /oauth/link` are the public page it opens.
 - `GET /api/runtime-tokens`
 - `POST /api/runtime-tokens`
 - `PUT /api/runtime-tokens/:id`

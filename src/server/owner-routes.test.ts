@@ -416,6 +416,11 @@ const probes: Record<string, TargetProbe | ListProbe | (TargetProbe | ListProbe)
 const exempt: Record<string, string> = {
   "GET /health": "Public liveness answer; reads no record.",
   "GET /oauth/callback": "Public; the owner comes from the pending sign-in. Covered by the callback test below.",
+  "POST /api/oauth/private-links": "Names a Slack person, whose own owner it reads. Tested in private-link.test.ts.",
+  "GET /oauth/link": "Public; the owner comes from the signed link. Tested in private-link.test.ts.",
+  "POST /oauth/link": "Public; the owner comes from the signed link. Tested in private-link.test.ts.",
+  "POST /oauth/link/slack": "Public; starts a Slack sign-in for the signed link. Tested in private-link.test.ts.",
+  "GET /oauth/link/slack/callback": "Public; the owner comes from the signed link. Tested in private-link.test.ts.",
   "GET /v1/health": "Liveness answer; reads no record.",
   "GET /v1/providers": "Catalog only.",
   "GET /v1/actions": "Catalog only.",

@@ -42,6 +42,9 @@ import {
 } from "../runtime-sql.ts";
 import { DEFAULT_RUN_LIMIT } from "../runtime-store.ts";
 import { SaasProjectStore } from "../saas-project-store.ts";
+import { SqlSlackPersonStore } from "../slack-person-store.ts";
+import { SqlSlackSignInStore } from "../slack-sign-in-store.ts";
+import { SqlSpentLinkStore } from "../spent-link-store.ts";
 import { SqlTriggerStore } from "../trigger-store.ts";
 import { assertPostgresSchemaReady } from "./migrations.ts";
 
@@ -61,6 +64,9 @@ export class PostgresRuntimeDatabase implements RuntimeDatabase {
   readonly triggerStore: SqlTriggerStore;
   readonly oauthClientConfigStore: IOAuthClientConfigStore;
   readonly oauthStateStore: SqlOAuthStateStore;
+  readonly slackPersonStore: SqlSlackPersonStore;
+  readonly spentLinkStore: SqlSpentLinkStore;
+  readonly slackSignInStore: SqlSlackSignInStore;
   readonly runtimeTokenStore: IRuntimeTokenStore;
   readonly runtimePolicyStore: IRuntimePolicyStore;
   readonly runLogStore: IRunLogStore;
@@ -97,6 +103,9 @@ export class PostgresRuntimeDatabase implements RuntimeDatabase {
     this.saasProjectStore = new SaasProjectStore(transaction, this.secretCodec);
     this.oauthClientConfigStore = new PostgresOAuthClientConfigStore(pool, this.secretCodec);
     this.oauthStateStore = new SqlOAuthStateStore(transaction, this.secretCodec);
+    this.slackPersonStore = new SqlSlackPersonStore(transaction);
+    this.spentLinkStore = new SqlSpentLinkStore(transaction);
+    this.slackSignInStore = new SqlSlackSignInStore(transaction);
     this.runtimeTokenStore = new PostgresRuntimeTokenStore(pool);
     this.runtimePolicyStore = new PostgresRuntimePolicyStore(pool);
     this.runLogStore = new PostgresRunLogStore(pool, options.runLimit ?? DEFAULT_RUN_LIMIT);
@@ -150,6 +159,8 @@ export class PostgresRuntimeDatabase implements RuntimeDatabase {
         delete from idempotency_records;
         delete from marketplace_config;
         delete from provider_preferences;
+        delete from slack_people;
+        delete from slack_sign_ins;
       `);
     });
   }
@@ -158,8 +169,10 @@ export class PostgresRuntimeDatabase implements RuntimeDatabase {
     await runInTransaction(this.pool, async (client) => {
       await client.query("select pg_advisory_xact_lock(1326382671, 2)");
       await client.query(
-        "lock table connections, oauth_client_configs, oauth_states, connection_requests, idempotency_records, managed_project, oauth_sources, saas_cleanup, instance_identity, trigger_subscriptions in access exclusive mode",
+        "lock table connections, oauth_client_configs, oauth_states, connection_requests, idempotency_records, managed_project, oauth_sources, saas_cleanup, instance_identity, trigger_subscriptions, slack_sign_ins in access exclusive mode",
       );
+      // Voided like the links they carry, which the new key no longer verifies.
+      await client.query("delete from slack_sign_ins");
 
       const project = await client.query<RuntimeRow>("select value from managed_project where id = 1");
       if (project.rows.length && !nextSecretCodec.encrypted)
