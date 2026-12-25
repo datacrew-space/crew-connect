@@ -24,11 +24,11 @@ permissions:
 
 jobs:
   runner:
-    uses: datacrew-space/ci-workflows/.github/workflows/select-runner.yml@17eac7e8d11c67015077bc0fb72b06518010612b
+    uses: datacrew-space/ci-workflows/.github/workflows/select-runner.yml@0863ac442a335141077141575f75e322116a23e2
     permissions:
       contents: read
     with:
-      tooling-ref: 17eac7e8d11c67015077bc0fb72b06518010612b
+      tooling-ref: 0863ac442a335141077141575f75e322116a23e2
       trusted-runs-on: ${{ vars.CI_RUNS_ON }}
       trusted-actors: '["jaewilson07","alix-at-dc"]'
 

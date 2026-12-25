@@ -36,11 +36,11 @@ jobs:
     if: >-
       ${{ vars.READY_WHEN_GREEN_ENABLED == 'true' &&
       (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) }}
-    uses: datacrew-space/ci-workflows/.github/workflows/ready-when-green.yml@17eac7e8d11c67015077bc0fb72b06518010612b
+    uses: datacrew-space/ci-workflows/.github/workflows/ready-when-green.yml@0863ac442a335141077141575f75e322116a23e2
     permissions:
       contents: read
     with:
-      tooling-ref: 17eac7e8d11c67015077bc0fb72b06518010612b
+      tooling-ref: 0863ac442a335141077141575f75e322116a23e2
       runs-on: '"ubuntu-24.04"'
       ci-check: ci-ok
       secret-source: infisical
