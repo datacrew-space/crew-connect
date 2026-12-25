@@ -69,6 +69,7 @@ This project is a fork of oomol-lab/open-connector v1.9.4. These upstream files 
 - `scripts/runtime-data.test.ts`
 - `scripts/runtime-data.ts`
 - `scripts/test-mcp-oauth.py`
+- `scripts/typecheck.ts`
 - `src/connection-service.test.ts`
 - `src/connection-service.ts`
 - `src/connection-store.ts`
