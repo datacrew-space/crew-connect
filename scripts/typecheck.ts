@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -26,8 +27,12 @@ interface TypecheckResult {
 await mkdir(buildInfoDir, { recursive: true });
 
 const projects = selectProjects(process.argv.slice(2));
-const results = await Promise.all(projects.map((project) => typecheckProject(project)));
-const failedResults = results.filter((result) => result.exitCode !== 0 || result.signal);
+// One compiler at a time: the CI runner is shared, and running all three together adds their peak memory together.
+const results: TypecheckResult[] = [];
+for (const project of projects) {
+  results.push(await typecheckProject(project));
+}
+const failedResults = results.filter((result) => result.exitCode !== 0);
 
 for (const result of failedResults.length > 0 ? results : results.filter((result) => result.output)) {
   if (result.output) {
@@ -35,10 +40,26 @@ for (const result of failedResults.length > 0 ? results : results.filter((result
   }
 }
 
+for (const failure of failedResults.map(describeSilentFailure)) {
+  if (failure) {
+    process.stderr.write(`${failure}\n`);
+  }
+}
+
 if (failedResults.length > 0) {
   process.exitCode = 1;
 } else {
   console.log(`Typechecked ${projects.map((project) => project.name).join(", ")}.`);
+}
+
+/** A killed compiler writes nothing, so without this line the run would fail without a reason. */
+function describeSilentFailure(result: TypecheckResult): string | undefined {
+  const prefix = `[${result.project.name}] compiler`;
+  if (result.signal) {
+    return `${prefix} was killed by ${result.signal}; its type errors are unknown.`;
+  }
+
+  return result.output ? undefined : `${prefix} exited with code ${result.exitCode} and no output.`;
 }
 
 function typecheckProject(project: TypecheckProject): Promise<TypecheckResult> {
