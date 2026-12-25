@@ -11,6 +11,7 @@ const projectConfigs: TypecheckProject[] = [
   { name: "scripts", path: "scripts/tsconfig.json" },
   { name: "examples", path: "examples/tsconfig.json" },
 ];
+
 // The compiler is a Go program, which by default does not know how much memory a CI job may use. The src project
 // then grows to the job's 4 GiB limit and is sometimes killed there. This soft limit makes it collect garbage in time:
 // the measured peak fell from about 3900 MiB to 3600 MiB, with no change in duration.
