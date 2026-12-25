@@ -20,7 +20,8 @@ declare module "vitest" {
 export default async function setup(project: TestProject): Promise<() => Promise<void>> {
   const replicaSet = await MongoMemoryReplSet.create({
     binary: { version: mongoVersion },
-    instanceOpts: [{ launchTimeout: 60_000 }],
+    // The default cache is half the host memory, which a capped CI job does not have.
+    instanceOpts: [{ launchTimeout: 60_000, args: ["--wiredTigerCacheSizeGB", "0.25"] }],
     replSet: { count: 1, storageEngine: "wiredTiger" },
   });
   project.provide("mongoUrl", replicaSet.getUri());

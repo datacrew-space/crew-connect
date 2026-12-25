@@ -13,16 +13,17 @@ import { runtimeDatabaseTests } from "../runtime-database.cases.ts";
 import { MongoSession } from "./client.ts";
 import { MongoUnsupportedStorageError } from "./disabled-stores.ts";
 import { MongoRuntimeDatabase } from "./runtime-store.ts";
-import { testMongoUrl } from "./test-database.ts";
+import { emptyTestMongo, testMongoUrl } from "./test-database.ts";
 
 const other = parseOwnerId("other-owner")!;
 
 describe("MongoRuntimeDatabase", { timeout: 30_000 }, () => {
-  let url: string;
+  // One database for the file, emptied before each test.
+  const url = testMongoUrl("runtime_store");
   let database: MongoRuntimeDatabase;
 
   beforeEach(async () => {
-    url = testMongoUrl();
+    await emptyTestMongo(url);
     database = await MongoRuntimeDatabase.open(url, { secretCodec: new AesGcmSecretCodec("mongo-test"), runLimit: 3 });
   });
 

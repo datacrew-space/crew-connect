@@ -12,7 +12,7 @@ import { createConnectApp } from "./connect-app.ts";
 import { TransitFileService } from "./files/transit-files.ts";
 import { AesGcmSecretCodec } from "./secrets/secret-codec.ts";
 import { MongoRuntimeDatabase } from "./storage/mongo/runtime-store.ts";
-import { testMongoUrl } from "./storage/mongo/test-database.ts";
+import { emptyTestMongo, testMongoUrl } from "./storage/mongo/test-database.ts";
 import { SqliteRuntimeDatabase } from "./storage/sqlite/runtime-store.ts";
 
 const ownerHeader = "x-oo-connector-owner";
@@ -106,6 +106,13 @@ const providerLoader: IProviderLoader = {
 };
 
 const backends = ["SQLite", "MongoDB"] as const;
+/** One database per world a test holds open, reused by the next test. */
+async function openEmptyMongo(options: Parameters<typeof MongoRuntimeDatabase.open>[1]): Promise<MongoRuntimeDatabase> {
+  const url = testMongoUrl(`owner_routes_${databases.length}`);
+  await emptyTestMongo(url);
+  return MongoRuntimeDatabase.open(url, options);
+}
+
 /** The storage `World.create` opens. */
 let backend: (typeof backends)[number] = "SQLite";
 
@@ -153,9 +160,7 @@ class World {
     const secretCodec = new AesGcmSecretCodec("storage-key");
     const storage = { secretCodec, runLimit: options.runLimit };
     const database =
-      backend === "MongoDB"
-        ? await MongoRuntimeDatabase.open(testMongoUrl(), storage)
-        : new SqliteRuntimeDatabase(":memory:", storage);
+      backend === "MongoDB" ? await openEmptyMongo(storage) : new SqliteRuntimeDatabase(":memory:", storage);
     databases.push(database);
     const { app } = await createConnectApp({
       catalog: createCatalogStore(providers, {
