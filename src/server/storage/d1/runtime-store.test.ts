@@ -8,6 +8,7 @@ import { AesGcmSecretCodec } from "../../secrets/secret-codec.ts";
 import { connectionRequestStoreTests } from "../connection-request-store.cases.ts";
 import { ownerSeparationTests } from "../owner-separation.cases.ts";
 import { privateLinkStoreTests } from "../private-link-store.cases.ts";
+import { expectLosingRefreshKeepsTheWinner, expectReconnectDuringRefreshToStand } from "../runtime-database.cases.ts";
 import { RuntimeTokenService } from "../runtime-token-service.ts";
 import { saasProjectStoreTests } from "../saas-project-store.cases.ts";
 import { triggerStoreTests } from "../trigger-store.cases.ts";
@@ -68,6 +69,19 @@ describe("D1RuntimeDatabase", () => {
     await database.oauthClientConfigStore.delete("gmail");
     await expect(database.connectionStore.get(migratedOwnerId, "github", "default")).resolves.toBeUndefined();
     await expect(database.oauthClientConfigStore.get("gmail")).resolves.toBeUndefined();
+  });
+
+  it("keeps the first saved token when two servers refresh a refused Google token at once", async () => {
+    const d1 = new SqliteD1Database();
+    const open = () => new D1RuntimeDatabase(d1, { secretCodec: new AesGcmSecretCodec("renewal") }).connectionStore;
+
+    await expectLosingRefreshKeepsTheWinner(open(), open());
+  });
+
+  it("keeps a reconnect that happened while a refused token was being refreshed", async () => {
+    const database = new D1RuntimeDatabase(new SqliteD1Database(), { secretCodec: new AesGcmSecretCodec("renewal") });
+
+    await expectReconnectDuringRefreshToStand(database.connectionStore);
   });
 
   it("preserves connection identity and rejects stale credential revisions", async () => {

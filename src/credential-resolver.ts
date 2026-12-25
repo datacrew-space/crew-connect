@@ -1,18 +1,19 @@
 // Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { IConnectionStore, StoredLocalConnection } from "./connection-store.ts";
 import type { ProviderHttpDispatchOptions } from "./core/provider-http-dispatch.ts";
+import type { OAuthCredential } from "./core/token-renewal.ts";
 import type { ResolvedCredential } from "./core/types.ts";
 import type { IOAuthCredentialRefresher } from "./oauth/oauth-credential-refresh-service.ts";
 
 import { ConnectionError } from "./connection-error.ts";
 import { withProviderHttpDispatchResult } from "./providers/provider-runtime.ts";
 
-type OAuthCredential = Extract<ResolvedCredential, { authType: "oauth2" }>;
-
 interface CredentialResolverOptions {
   store: IConnectionStore;
   oauthCredentials?: IOAuthCredentialRefresher;
   providerHttpDispatch?: ProviderHttpDispatchOptions;
+  /** Google keeps the refresh token across refreshes, so only the access token tells two refreshes apart. */
+  isGoogleOAuth?: (service: string) => boolean;
 }
 
 const OAUTH_REFRESH_PERSIST_ATTEMPTS = 3;
@@ -54,12 +55,15 @@ export class CredentialResolver {
   private readonly store: IConnectionStore;
   private readonly oauthCredentials?: IOAuthCredentialRefresher;
   private readonly providerHttpDispatch?: ProviderHttpDispatchOptions;
+  private readonly isGoogleOAuth?: (service: string) => boolean;
   private readonly oauthCredentialRefreshes = new Map<string, Promise<OAuthCredential>>();
+  private readonly rejectedTokenRenewals = new Map<string, Promise<OAuthCredential | undefined>>();
 
   constructor(options: CredentialResolverOptions) {
     this.store = options.store;
     this.oauthCredentials = options.oauthCredentials;
     this.providerHttpDispatch = options.providerHttpDispatch;
+    this.isGoogleOAuth = options.isGoogleOAuth;
   }
 
   async resolve(connection: StoredLocalConnection): Promise<ResolvedCredential> {
@@ -68,17 +72,64 @@ export class CredentialResolver {
       : connection.credential;
   }
 
+  /**
+   * Replace an access token the provider refused before it expired. Calls refused together share one refresh, and a
+   * token another run already stored is used as it is. Undefined means the refusal stands: the connection was
+   * replaced, or it has nothing to refresh with.
+   */
+  async renewRejected(connection: StoredLocalConnection, spent: OAuthCredential): Promise<OAuthCredential | undefined> {
+    const key = JSON.stringify([connection.id, spent.metadata.oauthAuthorizationId, spent.accessToken]);
+    let renewal = this.rejectedTokenRenewals.get(key);
+    if (!renewal) {
+      renewal = this.renewStoredCredential(connection, spent).finally(() => this.rejectedTokenRenewals.delete(key));
+      this.rejectedTokenRenewals.set(key, renewal);
+    }
+    return renewal;
+  }
+
+  private async renewStoredCredential(
+    connection: StoredLocalConnection,
+    spent: OAuthCredential,
+  ): Promise<OAuthCredential | undefined> {
+    const stored = await this.readSameAuthorization(connection, spent);
+    if (!stored) return undefined;
+    assertAuthorizationLive(connection.service, stored.credential);
+    if (stored.credential.accessToken !== spent.accessToken) return stored.credential;
+    if (!stored.credential.refreshToken || !this.oauthCredentials) return undefined;
+    try {
+      return await this.refreshOnce(stored, stored.credential, this.oauthCredentials);
+    } catch (error) {
+      if (!(error instanceof ConnectionError) || error.code !== "oauth_reauth_required") throw error;
+      // Another server may have refreshed, or the owner reconnected, while this refresh was being refused.
+      const current = await this.readSameAuthorization(connection, spent);
+      if (!current) return undefined;
+      if (current.credential.accessToken !== spent.accessToken) return current.credential;
+      throw error;
+    }
+  }
+
+  private async readSameAuthorization(
+    { owner, id, service, connectionName }: StoredLocalConnection,
+    spent: OAuthCredential,
+  ): Promise<(StoredLocalConnection & { credential: OAuthCredential }) | undefined> {
+    const current = await this.store.get(owner, service, connectionName);
+    if (
+      current?.source === "saas" ||
+      current?.id !== id ||
+      current.credential.authType !== "oauth2" ||
+      current.credential.metadata.oauthAuthorizationId !== spent.metadata.oauthAuthorizationId
+    ) {
+      return undefined;
+    }
+    return { ...current, credential: current.credential };
+  }
+
   private async resolveOAuthCredential(
     connection: StoredLocalConnection,
     credential: OAuthCredential,
   ): Promise<OAuthCredential> {
     const service = connection.service;
-    if (credential.metadata.oauthReauthRequired === true) {
-      throw new ConnectionError(
-        "oauth_reauth_required",
-        `OAuth authorization is no longer valid. Reconnect ${service}.`,
-      );
-    }
+    assertAuthorizationLive(service, credential);
     if (!isOAuthCredentialExpired(credential)) {
       return credential;
     }
@@ -97,6 +148,14 @@ export class CredentialResolver {
       );
     }
 
+    return this.refreshOnce(connection, credential, this.oauthCredentials);
+  }
+
+  private async refreshOnce(
+    connection: StoredLocalConnection,
+    credential: OAuthCredential,
+    refresher: IOAuthCredentialRefresher,
+  ): Promise<OAuthCredential> {
     // Single-flight on the refresh token being spent, not the row revision: a single-use
     // (rotating) refresh token must reach the provider once even when an unrelated write
     // bumps the revision mid-refresh. A new authorization must refresh independently,
@@ -111,7 +170,7 @@ export class CredentialResolver {
       return currentRefresh;
     }
 
-    const refresh = this.refreshOAuthCredential(connection, credential, this.oauthCredentials);
+    const refresh = this.refreshOAuthCredential(connection, credential, refresher);
     this.oauthCredentialRefreshes.set(refreshKey, refresh);
     try {
       return await refresh;
@@ -170,6 +229,10 @@ export class CredentialResolver {
         // Deleted, converted, reconnected, or already rotated elsewhere: never overwrite it.
         break;
       }
+      // Another server's refresh landed first. Its token is as good as this one, so keep it.
+      if (this.isGoogleOAuth?.(service) && current.credential.accessToken !== credential.accessToken) {
+        return current.credential;
+      }
       target = {
         ...current,
         credential: mergeRefreshedOAuthCredential(current.credential, credential, nextCredential),
@@ -179,6 +242,12 @@ export class CredentialResolver {
       "connection_not_found",
       `${service} connection changed while its OAuth credential was refreshing. Retry the action.`,
     );
+  }
+}
+
+function assertAuthorizationLive(service: string, credential: OAuthCredential): void {
+  if (credential.metadata.oauthReauthRequired === true) {
+    throw new ConnectionError("oauth_reauth_required", `OAuth authorization is no longer valid. Reconnect ${service}.`);
   }
 }
 

@@ -13,6 +13,7 @@ import { ConnectionError } from "../../connection-error.ts";
 import { optionalRecord, requiredRecord, requiredString } from "../../core/cast.ts";
 import { connectionExecutionError, ExecutionError } from "../../core/execution-error.ts";
 import { withRuntimeExecution } from "../../core/runtime-execution.ts";
+import { withTokenRenewal } from "../../core/token-renewal.ts";
 import { resolveExecutionTarget } from "../../execution-target.ts";
 import {
   ProviderDispatchRequestError,
@@ -169,10 +170,12 @@ export class ProxyRunner {
           connectionName: target.summary?.connectionName,
         },
         () =>
-          executor(request.input, {
-            getCredential: target.getCredential,
-            signal: input.signal,
-          }),
+          withTokenRenewal(target.renewal, () =>
+            executor(request.input, {
+              getCredential: target.getCredential,
+              signal: input.signal,
+            }),
+          ),
         this.options.providerHttpDispatch,
       );
       const durationMs = Date.now() - startedAtMs;
@@ -187,11 +190,14 @@ export class ProxyRunner {
         };
       }
 
+      const { error } = target.renewal?.explain(result) ?? result;
+      const renewalFailure = target.renewal?.failure;
       const failure = {
         ok: false as const,
-        errorCode: result.error.code,
-        message: result.error.message,
-        data: result.error.details ?? null,
+        kind: renewalFailure ? connectionExecutionError(renewalFailure).kind : undefined,
+        errorCode: error.code,
+        message: error.message,
+        data: error.details ?? null,
         meta: { service: provider.service },
       };
       this.options.logger?.warn({ ...logContext, durationMs, errorCode: failure.errorCode }, "proxy request failed");

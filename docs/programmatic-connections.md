@@ -163,7 +163,9 @@ POST /v1/connections/by-id/:appId/connect
 
 A successful OAuth request records the outcome of that attempt. Query connection details for
 its current state. An expired OAuth credential with no refresh token, or a refresh rejected with
-OAuth `invalid_grant`, reports `reauth_required`. This state is also available in the local
+OAuth `invalid_grant`, reports `reauth_required`. A Google access token refused before it expires
+is refreshed at once, so a removed grant is reported on that call
+(see [OAuth Token Refresh](credentials.md#oauth-token-refresh)). This state is also available in the local
 `/api/connections` summary. A new authorization clears it; network failures, rate limits, server
 errors and invalid client configuration do not mark a user's grant as expired. Listing connections
 only reads the saved state and does not contact the provider or refresh tokens.

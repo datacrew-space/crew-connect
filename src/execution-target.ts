@@ -8,9 +8,16 @@ import type { OwnerId } from "./owner.ts";
 
 import { ConnectionError } from "./connection-error.ts";
 import { connectionExecutionError, ExecutionError, ExecutionPolicyError } from "./core/execution-error.ts";
+import { TokenRenewal } from "./core/token-renewal.ts";
 
 export type ExecutionTarget =
-  | { kind: "local"; summary?: ConnectionSummary; getCredential: ExecutionContext["getCredential"] }
+  | {
+      kind: "local";
+      summary?: ConnectionSummary;
+      getCredential: ExecutionContext["getCredential"];
+      /** Present for a Google OAuth connection that can be refreshed when its token is refused. */
+      renewal?: TokenRenewal;
+    }
   | { kind: "saas"; summary: ManagedConnectionSummary; reference: SaasConnectionReference }
   | { kind: "marketplace"; summary: ConnectionSummary };
 
@@ -67,12 +74,20 @@ export async function resolveExecutionTarget(input: ResolveExecutionTargetInput)
       );
     }
     switch (connection.source) {
-      case "local":
+      case "local": {
+        // Triggers pin the connection revision before they run, so their tokens are not renewed here.
+        const renewal =
+          input.operation !== "trigger" && connection.renewToken && connection.credential?.authType === "oauth2"
+            ? new TokenRenewal(connection.credential, connection.renewToken)
+            : undefined;
         return {
           kind: "local",
           summary: connection.summary,
-          getCredential: async (service) => (service === input.service ? connection.credential : undefined),
+          getCredential: async (service) =>
+            service === input.service ? (renewal?.credential ?? connection.credential) : undefined,
+          renewal,
         };
+      }
       case "saas":
         return { kind: "saas", summary: connection.summary, reference: connection.reference };
       case "marketplace":

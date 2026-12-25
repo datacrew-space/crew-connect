@@ -2080,3 +2080,26 @@ it("keeps SaaS references out of the local credential and refresh paths", async 
     code: "unsupported_auth_type",
   });
 });
+
+it.each([
+  ["https://oauth2.googleapis.com/token", "function"],
+  ["https://example.com/oauth/token", "undefined"],
+])("offers to renew a refused token only for Google OAuth (%s)", async (tokenUrl, offered) => {
+  const provider: ProviderDefinition = {
+    ...oauthProvider,
+    auth: [{ ...oauthProvider.auth[0], tokenUrl } as ProviderDefinition["auth"][number]],
+  };
+  const store = new MemoryConnectionStore();
+  await store.set(migratedOwnerId, "example", "default", {
+    authType: "oauth2",
+    accessToken: "access",
+    tokenType: "Bearer",
+    refreshToken: "refresh",
+    profile: testProfile,
+    metadata: {},
+  });
+
+  const resolved = await createService([provider], { store }).resolveConnection(migratedOwnerId, "example");
+
+  expect(typeof (resolved.source === "local" ? resolved.renewToken : null)).toBe(offered);
+});
