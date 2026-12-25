@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CredentialValidators, ProviderExecutors, ProviderProxyExecutor } from "../../core/types.ts";
 import type { IntegrationDefinition } from "../../triggers/common/integration.ts";
 import type { PollDefinition } from "../../triggers/common/poll.ts";
@@ -7,6 +8,7 @@ import type { OAuthProviderContext } from "../provider-executors.ts";
 import { randomUUID } from "node:crypto";
 import { requiredRawString, requiredString } from "../../core/cast.ts";
 import { storeResponseInTransit } from "../../core/request.ts";
+import { readGoogleProxyError } from "../google-scope-refusal.ts";
 import { defineProviderProxy, providerProxyEndpointPrefixes } from "../provider-proxy.ts";
 import { ProviderRequestError, providerResponseError } from "../provider-runtime.ts";
 import { defineGoogleProviderExecutors, googleBearerProxyAuth, googleServiceAccountValidator } from "./runtime-auth.ts";
@@ -1066,6 +1068,7 @@ export const proxy: ProviderProxyExecutor = defineProviderProxy({
   baseUrl: "https://www.googleapis.com",
   auth: googleBearerProxyAuth(googledriveOAuthScopes),
   allowedEndpoint: providerProxyEndpointPrefixes("/drive/v3", "/upload/drive/v3"),
+  readError: readGoogleProxyError,
 });
 
 export const triggers: readonly (IntegrationDefinition | PollDefinition)[] = [

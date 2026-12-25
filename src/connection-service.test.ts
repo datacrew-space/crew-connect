@@ -1383,6 +1383,38 @@ describe("ConnectionService", () => {
       });
     });
 
+    it("keeps newly reported scopes when the revision changes mid-refresh", async () => {
+      const store = new MemoryConnectionStore();
+      let release = (): void => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const refresh = vi.fn(
+        async (_service: string, credential: Extract<ResolvedCredential, { authType: "oauth2" }>) => {
+          await held;
+          return {
+            ...credential,
+            accessToken: "fresh-token",
+            expiresAt: "2099-01-01T00:00:00.000Z",
+            profile: { ...credential.profile, grantedScopes: ["narrower"] },
+          };
+        },
+      );
+      const service = createService([oauthProvider], { store, oauthCredentials: { refresh } });
+      await store.set(migratedOwnerId, "example", "default", expiredRotating);
+
+      const refreshed = service.getCredential(migratedOwnerId, "example");
+      await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+      await bumpRevision(store, { connectionComment: "concurrent write" });
+      release();
+      await refreshed;
+
+      await expect(store.get(migratedOwnerId, "example", "default")).resolves.toMatchObject({
+        credential: {
+          profile: { grantedScopes: ["narrower"] },
+          metadata: { connectionComment: "concurrent write" },
+        },
+      });
+    });
+
     it("clears a concurrent reauth mark once the refresh succeeds", async () => {
       const store = new MemoryConnectionStore();
       const refresher = createRotatingRefresher();

@@ -1,8 +1,14 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ActionDefinition, JsonSchema } from "../../core/types.ts";
 
 import { s } from "../../core/json-schema.ts";
 import { defineProviderAction } from "../../core/provider-definition.ts";
-import { googledocsReadScopes, googledocsSheetsReadScopes, googledocsWriteScopes } from "./scopes.ts";
+import {
+  googleDriveFileScope,
+  googledocsReadScopes,
+  googledocsSheetsReadScopes,
+  googledocsWriteScopes,
+} from "./scopes.ts";
 
 const service = "googledocs";
 
@@ -557,12 +563,18 @@ export type GoogledocsActionName =
   | "update_existing_document"
   | "update_table_row_style";
 
+const documentReads = new Set(["get_document_by_id", "get_document_plaintext"]);
+
 export const googledocsActions: ActionDefinition[] = actions.map((source) =>
   defineProviderAction(service, {
     name: source.name,
     operationType: source.operationType,
     description: source.description,
     requiredScopes: source.requiredScopes,
+    // drive.file covers the documents the app can see. The two plain reads also work with the Docs scope alone.
+    alternativeScopes: documentReads.has(source.name)
+      ? source.requiredScopes.map((scope) => [scope])
+      : [[googleDriveFileScope]],
     providerPermissions: source.requiredScopes,
     inputSchema: source.inputSchema,
     outputSchema: source.outputSchema,

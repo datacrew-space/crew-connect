@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ActionDefinition, JsonSchema } from "./types.ts";
 
 /**
@@ -11,6 +12,7 @@ export interface DefineProviderActionInput<TName extends string = string> {
   inputSchema: JsonSchema;
   outputSchema: JsonSchema;
   requiredScopes?: readonly string[];
+  alternativeScopes?: readonly (readonly string[])[];
   providerPermissions?: readonly string[];
   followUpActions?: readonly string[];
   asyncLifecycle?: ActionDefinition["asyncLifecycle"];
@@ -35,6 +37,7 @@ export function defineProviderAction<const TName extends string>(
     description: input.description,
     operationType: input.operationType,
     requiredScopes: input.requiredScopes ? [...input.requiredScopes] : [],
+    alternativeScopes: input.alternativeScopes?.map((scopes) => [...scopes]),
     providerPermissions: input.providerPermissions ? [...input.providerPermissions] : [],
     inputSchema: input.inputSchema,
     outputSchema: input.outputSchema,

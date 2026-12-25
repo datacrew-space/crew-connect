@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 export interface ConnectorProxyRequest {
   readonly body?: unknown;
   readonly endpoint: string;
@@ -10,6 +11,8 @@ export interface ConnectorProxyResult {
   readonly headers?: Readonly<Record<string, string>>;
   readonly data: unknown;
   readonly status: number;
+  /** The connector's error code, when the request failed with one. */
+  readonly errorCode?: string;
 }
 
 export interface ConnectorProxy {

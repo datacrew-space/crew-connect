@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ExecutionContext } from "../../core/types.ts";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -23,7 +24,7 @@ describe.each(["action", "proxy"])("Gmail %s errors", (path) => {
     { status: 403, reason: "dailyLimitExceeded", code: "rate_limited" },
     { status: 403, reason: "quotaExceeded", code: "rate_limited" },
     { status: 403, reason: "domainPolicy", code: "authorization_failed" },
-    { status: 403, reason: "insufficientPermissions", code: "authorization_failed" },
+    { status: 403, reason: "insufficientPermissions", code: "insufficient_scope" },
     { status: 401, reason: "authError", code: "authorization_failed" },
     { status: 401, reason: "rateLimitExceeded", code: "authorization_failed" },
     { status: 429, reason: "userRateLimitExceeded", code: "rate_limited" },

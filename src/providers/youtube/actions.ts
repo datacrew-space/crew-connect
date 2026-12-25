@@ -1,8 +1,9 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ActionDefinition, JsonSchema } from "../../core/types.ts";
 
 import { s } from "../../core/json-schema.ts";
 import { defineProviderAction } from "../../core/provider-definition.ts";
-import { youtubeReadScopes, youtubeWriteScopes } from "./scopes.ts";
+import { youtubeReadScopes, youtubeUploadScope, youtubeWriteScopes } from "./scopes.ts";
 
 const service = "youtube";
 
@@ -663,8 +664,17 @@ const actionSpecs: Array<{
   },
 ];
 
+/** The actions Google also accepts the upload-only scope for. */
+const uploadScopeActions = new Set<string>(["upload_video_from_url", "set_thumbnail_from_url"]);
+
+function alternativeScopesFor(name: string, requiredScopes: string[]): string[][] | undefined {
+  if (uploadScopeActions.has(name)) return [[youtubeUploadScope]];
+  return requiredScopes === youtubeReadScopes ? [youtubeWriteScopes] : undefined;
+}
+
 export const youtubeActions: ActionDefinition[] = actionSpecs.map((action) =>
   defineProviderAction(service, {
     ...action,
+    alternativeScopes: alternativeScopesFor(action.name, action.requiredScopes),
   }),
 );

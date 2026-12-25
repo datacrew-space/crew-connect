@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ProviderErrorCode } from "../../core/provider-error-codes.ts";
 import type {
   CredentialValidators,
@@ -20,6 +21,7 @@ import {
   optionalString,
 } from "../../core/cast.ts";
 import { encodePathSegment } from "../../core/request.ts";
+import { readGoogleScopeRefusal, readIfGranted } from "../google-scope-refusal.ts";
 import {
   googleBearerProxyAuth,
   googleServiceAccountValidator,
@@ -54,7 +56,7 @@ import {
 } from "./message.ts";
 import { readGmailAttachments } from "./mime-attachments.ts";
 import { decodeMimeSubject, encodeMimeMessage, readMimeReplyHeaders, updateMimeMessage } from "./mime.ts";
-import { gmailOAuthScopes } from "./scopes.ts";
+import { gmailComposeScope, gmailModifyScope, gmailOAuthScopes, gmailReadonlyScope } from "./scopes.ts";
 import { gmailMessageReceived } from "./trigger-on-message-received.ts";
 
 const service = "gmail";
@@ -310,9 +312,23 @@ export const proxy: ProviderProxyExecutor = defineProviderProxy({
   readError: readGmailError,
 });
 
+const profileReadingScopes = [
+  gmailReadonlyScope,
+  gmailModifyScope,
+  gmailComposeScope,
+  "https://www.googleapis.com/auth/gmail.metadata",
+  "https://mail.google.com/",
+];
+
 export const credentialValidators: CredentialValidators = {
   async oauth2(input, { fetcher }) {
-    const profile = await getProfile("me", input.accessToken, fetcher);
+    // A send-only grant cannot read the mailbox profile, so the account's address is unknown.
+    const profile = await readIfGranted(
+      () => getProfile("me", input.accessToken, fetcher),
+      input.metadata.scope,
+      profileReadingScopes,
+    );
+    if (!profile) return { profile: { displayName: "Gmail (address unknown)" } };
     return {
       profile: {
         accountId: profile.emailAddress,
@@ -1397,9 +1413,10 @@ const gmailRateLimitReasons = new Set(["rateLimitExceeded", "userRateLimitExceed
 
 const gmailExhaustedQuotaReasons = new Set(["dailyLimitExceeded", "quotaExceeded"]);
 
-/** A Gmail API failure that also records whether the upstream reason was an exhausted quota. */
+/** A Gmail API failure that also records the upstream reasons and whether one was an exhausted quota. */
 class GmailRequestError extends ProviderRequestError {
   readonly quotaExhausted: boolean;
+  readonly reasons: readonly string[];
 
   constructor(
     status: number,
@@ -1407,21 +1424,28 @@ class GmailRequestError extends ProviderRequestError {
     details: unknown,
     code: ProviderErrorCode | undefined,
     quotaExhausted: boolean,
+    reasons: readonly string[],
   ) {
     super(status, message, details, code);
     this.quotaExhausted = quotaExhausted;
+    this.reasons = reasons;
   }
 }
 
 async function readGmailError(response: Response): Promise<ProviderRequestError> {
   const text = await readProviderErrorTextBody(response, "gmail error response");
+  const refusal = readGoogleScopeRefusal(response, text);
+  if (refusal) return refusal;
   let error: Record<string, unknown> | undefined;
   try {
     error = optionalRecord(optionalRecord(JSON.parse(text))?.error);
   } catch {
     // A malformed response must not expose its raw body or change status classification.
   }
-  const reasons = looseArray(error?.errors).flatMap((entry) => optionalString(optionalRecord(entry)?.reason) ?? []);
+  // Some causes, such as a disabled API, are named only in `details`.
+  const reasons = [...looseArray(error?.errors), ...looseArray(error?.details)].flatMap(
+    (entry) => optionalString(optionalRecord(entry)?.reason) ?? [],
+  );
   const quotaExhausted = reasons.some((reason) => gmailExhaustedQuotaReasons.has(reason));
   const rateLimited =
     response.status === 403 && (quotaExhausted || reasons.some((reason) => gmailRateLimitReasons.has(reason)));
@@ -1432,6 +1456,7 @@ async function readGmailError(response: Response): Promise<ProviderRequestError>
     retryAfterSeconds === undefined ? withRetryAfterSeconds(response) : { retryAfterSeconds },
     rateLimited ? "rate_limited" : undefined,
     quotaExhausted,
+    reasons,
   );
 }
 

@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { TriggerKeySnapshot } from "../triggers/common/types.ts";
 import type { TriggerPermission } from "../triggers/metadata.ts";
 /**
@@ -246,6 +247,11 @@ export type ActionDefinition = {
   operationType: ActionOperationType;
   /** Provider-native OAuth scopes, permission names, or capability strings needed for this action. */
   requiredScopes: string[];
+  /**
+   * Other scope sets the provider also accepts for this action: each inner list is enough by itself
+   * instead of `requiredScopes`. Informational; the provider decides what a grant covers.
+   */
+  alternativeScopes?: string[][];
   /** Provider-native permissions or scopes users must grant. */
   providerPermissions: string[];
   /** JSON Schema used to validate HTTP/tool input before executor invocation. */

@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ConnectionSummary } from "../../connection-service.ts";
 import type { ActionPolicyDecision } from "../../core/action-policy.ts";
 import type { ActionDefinition, JsonSchema } from "../../core/types.ts";
@@ -48,6 +49,7 @@ export function renderActionMarkdown(action: ActionDefinition, context: ActionMa
       ...describeParameters(action.inputSchema),
       heading(2, "Required Scopes"),
       ...describeStringList(action.requiredScopes, "No provider scopes are required."),
+      ...describeAlternativeScopes(action.alternativeScopes),
       heading(2, "Provider Permissions"),
       ...describeStringList(action.providerPermissions, "No provider permissions are declared."),
       heading(2, "Execution Policy"),
@@ -202,6 +204,14 @@ function parameterTable(entries: Array<[string, JsonSchema]>, required: Set<stri
       ),
     ],
   };
+}
+
+function describeAlternativeScopes(alternatives: string[][] | undefined): BlockContent[] {
+  if (!alternatives) return [];
+  return [
+    textParagraph("Any one of these scope sets is enough instead:"),
+    list(alternatives.map((scopes) => textParagraph(scopes.join(" ")))),
+  ];
 }
 
 function describeStringList(values: string[], emptyText: string): BlockContent[] {

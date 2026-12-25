@@ -432,6 +432,7 @@ type ActionCapability = {
   execution: RuntimeActionDefinition["execution"];
   authTypes: AuthType[];
   requiredScopes: string[];
+  alternativeScopes?: string[][];
   providerPermissions: string[];
   policy: ActionPolicyDecision;
   connection?: ConnectionSummary;
@@ -447,6 +448,7 @@ function describeActionCapability(
     execution: action.execution,
     authTypes: action.execution.requiredAuthTypes,
     requiredScopes: action.requiredScopes,
+    alternativeScopes: action.alternativeScopes,
     providerPermissions: action.providerPermissions,
     policy: policy.evaluate(action),
     connection: evaluateConnectionGrant(policy, connection).allowed ? connection : undefined,

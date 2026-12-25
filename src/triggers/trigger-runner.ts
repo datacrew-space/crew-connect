@@ -315,7 +315,7 @@ export class TriggerRunner {
           );
           if (result.ok) return result.response;
           const status = optionalInteger(optionalRecord(result.error.details)?.status) ?? 502;
-          return { status, data: { error: result.error.message } };
+          return { status, data: { error: result.error.message }, errorCode: result.error.code };
         },
       };
       return {
