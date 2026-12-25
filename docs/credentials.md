@@ -19,6 +19,8 @@ PostgreSQL or MongoDB database instead; see [configuration](configuration.md#run
 - `api_key` and `custom_credential` providers store their local secrets in the selected runtime database.
 - `oauth2` providers use user-provided OAuth client configuration and a runtime callback URL.
 
+For the Google OAuth client an install creates, see [google-oauth.md](google-oauth.md).
+
 ## SaaS OAuth credentials
 
 A SaaS OAuth connection stores a remote account reference instead of a local OAuth credential.
