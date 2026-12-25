@@ -3,6 +3,7 @@ import type { ConnectionService } from "../../connection-service.ts";
 import type { RuntimeLogger } from "../../core/types.ts";
 import type { OAuthClientConfigInput, OAuthClientConfigService } from "../../oauth/oauth-client-config-service.ts";
 import type { OAuthFlowService } from "../../oauth/oauth-flow-service.ts";
+import type { PrivateLinkService } from "../../oauth/private-link-service.ts";
 import type { SaasProjectService } from "../../saas/saas-project-service.ts";
 import type { Context } from "hono";
 
@@ -17,7 +18,7 @@ import {
   requiredStringArray,
 } from "../../core/cast.ts";
 import { OAuthClientConfigError } from "../../oauth/oauth-client-config-service.ts";
-import { OAuthCallbackError, OAuthFlowError } from "../../oauth/oauth-flow-service.ts";
+import { isLinkState, OAuthCallbackError, OAuthFlowError } from "../../oauth/oauth-flow-service.ts";
 import {
   HttpRequestError,
   jsonError,
@@ -25,6 +26,7 @@ import {
   readJsonBody,
 } from "./http-utils.ts";
 import { oauthProviderErrorCode, renderOAuthCompletionPage, renderOAuthRefusedPage } from "./oauth-completion-page.ts";
+import { completeLinkCallback } from "./private-link-routes.ts";
 import { readRequestOwner } from "./request-owner.ts";
 
 interface ConnectionLogContext extends Record<string, unknown> {
@@ -73,6 +75,7 @@ function readOptionalStringArray(body: Record<string, unknown>, fieldName: strin
 export interface ConsoleOAuthRoutesOptions {
   connections: ConnectionService;
   oauthFlow: OAuthFlowService;
+  privateLinks?: PrivateLinkService;
   oauthClientConfigs: OAuthClientConfigService;
   saasProject?: SaasProjectService;
   logger?: RuntimeLogger;
@@ -86,6 +89,7 @@ export interface ConsoleOAuthRoutesOptions {
 export function createConsoleOAuthRoutes({
   connections,
   oauthFlow,
+  privateLinks,
   oauthClientConfigs,
   saasProject,
   logger,
@@ -372,6 +376,9 @@ export function createConsoleOAuthRoutes({
       hasCode: Boolean(code),
     };
     logger?.info(logContext, "oauth callback received");
+    if (privateLinks && state && isLinkState(state)) {
+      return completeLinkCallback(context, state, { privateLinks, oauthFlow, logger, oauthCloseDelaySeconds });
+    }
     const providerError = context.req.query("error");
     if (providerError) {
       const returnUri = state

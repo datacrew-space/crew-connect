@@ -225,6 +225,7 @@ export async function createConnectorRuntime(options: ConnectorRuntimeOptions): 
       publicOrigin,
       configuredOrigin: options.publicOriginConfigured === false ? undefined : publicOrigin,
       secretCodec,
+      encryptionKey: options.encryptionKey,
       adminToken: options.adminToken,
       runtimeToken: options.runtimeToken,
       requireRuntimeAuth: options.requireRuntimeAuth,

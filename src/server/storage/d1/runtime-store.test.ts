@@ -7,6 +7,7 @@ import { migratedOwnerId } from "../../../owner.ts";
 import { AesGcmSecretCodec } from "../../secrets/secret-codec.ts";
 import { connectionRequestStoreTests } from "../connection-request-store.cases.ts";
 import { ownerSeparationTests } from "../owner-separation.cases.ts";
+import { privateLinkStoreTests } from "../private-link-store.cases.ts";
 import { RuntimeTokenService } from "../runtime-token-service.ts";
 import { saasProjectStoreTests } from "../saas-project-store.cases.ts";
 import { triggerStoreTests } from "../trigger-store.cases.ts";
@@ -681,6 +682,7 @@ describe("D1 connection requests", () => {
   });
   connectionRequestStoreTests(() => database);
   ownerSeparationTests(() => database, 3);
+  privateLinkStoreTests(() => database);
   triggerStoreTests(() => database);
   saasProjectStoreTests(() => database);
 });

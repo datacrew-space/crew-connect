@@ -42,6 +42,8 @@ import {
 } from "../runtime-sql.ts";
 import { DEFAULT_RUN_LIMIT } from "../runtime-store.ts";
 import { SaasProjectStore } from "../saas-project-store.ts";
+import { SqlSlackPersonStore } from "../slack-person-store.ts";
+import { SqlSpentLinkStore } from "../spent-link-store.ts";
 import { SqlTriggerStore } from "../trigger-store.ts";
 import { assertPostgresSchemaReady } from "./migrations.ts";
 
@@ -61,6 +63,8 @@ export class PostgresRuntimeDatabase implements RuntimeDatabase {
   readonly triggerStore: SqlTriggerStore;
   readonly oauthClientConfigStore: IOAuthClientConfigStore;
   readonly oauthStateStore: SqlOAuthStateStore;
+  readonly slackPersonStore: SqlSlackPersonStore;
+  readonly spentLinkStore: SqlSpentLinkStore;
   readonly runtimeTokenStore: IRuntimeTokenStore;
   readonly runtimePolicyStore: IRuntimePolicyStore;
   readonly runLogStore: IRunLogStore;
@@ -97,6 +101,8 @@ export class PostgresRuntimeDatabase implements RuntimeDatabase {
     this.saasProjectStore = new SaasProjectStore(transaction, this.secretCodec);
     this.oauthClientConfigStore = new PostgresOAuthClientConfigStore(pool, this.secretCodec);
     this.oauthStateStore = new SqlOAuthStateStore(transaction, this.secretCodec);
+    this.slackPersonStore = new SqlSlackPersonStore(transaction);
+    this.spentLinkStore = new SqlSpentLinkStore(transaction);
     this.runtimeTokenStore = new PostgresRuntimeTokenStore(pool);
     this.runtimePolicyStore = new PostgresRuntimePolicyStore(pool);
     this.runLogStore = new PostgresRunLogStore(pool, options.runLimit ?? DEFAULT_RUN_LIMIT);
@@ -150,6 +156,7 @@ export class PostgresRuntimeDatabase implements RuntimeDatabase {
         delete from idempotency_records;
         delete from marketplace_config;
         delete from provider_preferences;
+        delete from slack_people;
       `);
     });
   }

@@ -41,6 +41,8 @@ import {
 } from "../runtime-sql.ts";
 import { DEFAULT_RUN_LIMIT } from "../runtime-store.ts";
 import { SaasProjectStore } from "../saas-project-store.ts";
+import { SqlSlackPersonStore } from "../slack-person-store.ts";
+import { SqlSpentLinkStore } from "../spent-link-store.ts";
 import { SqlTriggerStore } from "../trigger-store.ts";
 
 type SecretJsonTable = "oauth_client_configs";
@@ -94,6 +96,8 @@ export class SqliteRuntimeDatabase implements RuntimeDatabase {
   readonly triggerStore: SqlTriggerStore;
   readonly oauthClientConfigStore: SqliteOAuthClientConfigStore;
   readonly oauthStateStore: SqlOAuthStateStore;
+  readonly slackPersonStore: SqlSlackPersonStore;
+  readonly spentLinkStore: SqlSpentLinkStore;
   readonly runtimeTokenStore: SqliteRuntimeTokenStore;
   readonly runtimePolicyStore: SqliteRuntimePolicyStore;
   readonly runLogStore: SqliteRunLogStore;
@@ -117,6 +121,8 @@ export class SqliteRuntimeDatabase implements RuntimeDatabase {
     this.saasProjectStore = new SaasProjectStore(transaction, this.secretCodec);
     this.oauthClientConfigStore = new SqliteOAuthClientConfigStore(this.database, this.secretCodec);
     this.oauthStateStore = new SqlOAuthStateStore(transaction, this.secretCodec);
+    this.slackPersonStore = new SqlSlackPersonStore(transaction);
+    this.spentLinkStore = new SqlSpentLinkStore(transaction);
     this.runtimeTokenStore = new SqliteRuntimeTokenStore(this.database);
     this.runtimePolicyStore = new SqliteRuntimePolicyStore(this.database);
     this.runLogStore = new SqliteRunLogStore(this.database, options.runLimit ?? DEFAULT_RUN_LIMIT);
@@ -242,6 +248,7 @@ export class SqliteRuntimeDatabase implements RuntimeDatabase {
       delete from idempotency_records;
       delete from marketplace_config;
       delete from provider_preferences;
+      delete from slack_people;
     `);
     });
   }

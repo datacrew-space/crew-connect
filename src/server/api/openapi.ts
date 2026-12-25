@@ -2094,6 +2094,47 @@ function connectionManagementPaths(): Record<string, unknown> {
       responses: consoleResponses(start),
     },
   };
+  paths["/api/oauth/private-links"] = {
+    post: {
+      tags: ["OAuth"],
+      summary: "Make a single-use link for one Slack person to connect their own account.",
+      description:
+        "Requires administrator credentials, an HTTPS OOMOL_CONNECT_ORIGIN (HTTP on loopback only) and OOMOL_CONNECT_ENCRYPTION_KEY. The link expires after 15 minutes and starts one sign-in, which only the browser that confirmed it can finish. It does not prove who opened it.",
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: jsonSchema.object(
+              {
+                workspaceId: jsonSchema.string({ description: "Slack workspace id: capital letters and digits." }),
+                userId: jsonSchema.string({ description: "Slack user id: capital letters and digits." }),
+                service: jsonSchema.string({ description: "Provider service identifier." }),
+                connectionName: jsonSchema.string({ description: "Connection to create or replace." }),
+                scopes: jsonSchema.array(jsonSchema.string(), {
+                  minItems: 1,
+                  description: "Exactly the scopes to ask for, including any the provider always requires.",
+                }),
+                displayName: jsonSchema.string({ description: "The person's Slack name, shown on the page." }),
+              },
+              { required: ["workspaceId", "userId", "service", "connectionName", "scopes", "displayName"] },
+            ),
+          },
+        },
+      },
+      responses: {
+        ...consoleResponses({
+          type: "object",
+          properties: {
+            url: { type: "string" },
+            ownerId: { type: "string" },
+            expiresAt: { type: "string", format: "date-time" },
+          },
+          required: ["url", "ownerId", "expiresAt"],
+        }),
+        503: jsonResponse({ $ref: "#/components/schemas/ErrorResponse" }),
+      },
+    },
+  };
   paths["/api/oauth/connection-requests/{id}/sync"] = {
     post: {
       tags: ["OAuth"],

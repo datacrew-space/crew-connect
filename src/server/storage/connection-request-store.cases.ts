@@ -6,6 +6,7 @@ import type { RuntimeDatabase } from "./runtime-database.ts";
 
 import { describe, expect, it } from "vitest";
 import { migratedOwnerId, parseOwnerId } from "../../owner.ts";
+import { browserBindingHash } from "./connection-request-store.ts";
 
 const credential: Extract<ResolvedCredential, { authType: "api_key" }> = {
   authType: "api_key",
@@ -39,6 +40,24 @@ export function connectionRequestStoreTests(getDatabase: () => RuntimeDatabase):
       const claims = await Promise.all([requests.claim(request.state), requests.claim(request.state)]);
       expect(claims.filter(Boolean)).toHaveLength(1);
       expect(claims.find(Boolean)).toEqual(request);
+    });
+
+    it("does not claim a request after it has expired", async () => {
+      const { connectionRequestStore: requests } = getDatabase();
+      const request = { ...pending(), expiresAt: new Date(Date.now() - 1_000).toISOString() };
+      await requests.create(request);
+      expect(await requests.claim(request.state)).toBeUndefined();
+      expect(await requests.get(request.connectionRequestId, request.owner)).toMatchObject({ status: "expired" });
+    });
+
+    it("claims a browser-bound request only with the matching browser secret", async () => {
+      const { connectionRequestStore: requests } = getDatabase();
+      const request = { ...pending(), browserBindingHash: browserBindingHash("browser-secret") };
+      await requests.create(request);
+      expect(await requests.claim(request.state)).toBeUndefined();
+      expect(await requests.claim(request.state, "another-browser")).toBeUndefined();
+      expect(await requests.get(request.connectionRequestId, request.owner)).toMatchObject({ status: "initiated" });
+      expect(await requests.claim(request.state, "browser-secret")).toEqual(request);
     });
 
     it("retires a pending request on disconnect, and only that owner's", async () => {

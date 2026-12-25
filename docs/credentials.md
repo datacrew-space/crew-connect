@@ -266,6 +266,41 @@ curl -s -X POST http://localhost:3000/api/oauth/authorizations \
 
 Protect the selected runtime database like any other store containing API keys or OAuth tokens.
 
+### Private Account Links
+
+An administrator can hand one Slack person a link that connects their own provider account. Each Slack
+workspace and user pair gets one permanent connection owner, created on first use.
+
+```bash
+curl -s -X POST http://localhost:3000/api/oauth/private-links \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"workspaceId":"T0123ABCD","userId":"U0123ABCD","service":"github",
+       "connectionName":"default","scopes":["read:user","repo"],"displayName":"Sam"}'
+```
+
+The answer holds the link (`url`), the owner it connects (`ownerId`) and `expiresAt`. `scopes` is the
+complete list to ask the provider for: nothing is added, so include every scope the provider always
+requires. A connection with the same name is replaced.
+
+The link opens a page that names the provider, the person, the workspace and the scopes. Nothing happens
+until the person presses the button. The link then starts one sign-in, which only that browser can
+finish. A link expires after 15 minutes and cannot be used twice; if anything goes wrong, make a new one.
+
+**The link does not prove who opened it. Links must not be given to real people until
+[#39](https://github.com/datacrew-space/crew-connect/issues/39) lands.** Whoever opens an unused
+link can connect their own provider account to the intended person's owner, replacing a connection of the
+same name, and that person's later actions would then run through the other account.
+
+Private links need:
+
+- `OOMOL_CONNECT_ORIGIN`, set to the public HTTPS origin. HTTP is accepted on loopback only.
+- `OOMOL_CONNECT_ENCRYPTION_KEY`, which also signs the links. Changing it voids links not yet used.
+- An OAuth client for the provider whose redirect URI is `<origin>/oauth/callback`.
+
+Without them the endpoint and the page answer 503 or name what is wrong. Request logs outside this
+runtime, such as a reverse proxy's, can record the link; keep query strings out of them.
+
 ## Selecting A Connection For Execution
 
 The default connection is used when no alias is provided:

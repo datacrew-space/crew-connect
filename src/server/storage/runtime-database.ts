@@ -10,6 +10,8 @@ import type { IRuntimePolicyStore } from "./runtime-policy-store.ts";
 import type { IRunLogStore } from "./runtime-store.ts";
 import type { IRuntimeTokenStore } from "./runtime-token-service.ts";
 import type { ISaasProjectStore } from "./saas-project-store.ts";
+import type { ISlackPersonStore } from "./slack-person-store.ts";
+import type { ISpentLinkStore } from "./spent-link-store.ts";
 
 export interface RuntimeDatabase {
   saasProjectStore: ISaasProjectStore;
@@ -23,6 +25,8 @@ export interface RuntimeDatabase {
   runLogStore: IRunLogStore;
   idempotencyStore: IIdempotencyStore;
   marketplaceStore: IMarketplaceStore;
+  slackPersonStore: ISlackPersonStore;
+  spentLinkStore: ISpentLinkStore;
   /**
    * Set by a backend that does not implement the disabled route groups (triggers, SaaS and Marketplace). Their
    * stores then refuse every call, and nothing on a served route may reach them.
