@@ -2,7 +2,7 @@
 import type { RuntimeLogger } from "../../core/types.ts";
 import type { OAuthFlowService } from "../../oauth/oauth-flow-service.ts";
 import type { LinkCookie, PrivateLinkService } from "../../oauth/private-link-service.ts";
-import type { Context } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -16,7 +16,12 @@ import { PrivateLinkError } from "../../oauth/private-link-service.ts";
 import { ProviderDispatchRequestError } from "../../providers/provider-runtime.ts";
 import { HttpRequestError, jsonError, readJsonBody } from "./http-utils.ts";
 import { renderOAuthCompletionPage } from "./oauth-completion-page.ts";
-import { renderMoveOnPage, renderPrivateLinkPage, renderPrivateLinkRefusal } from "./private-link-page.ts";
+import {
+  renderMoveOnPage,
+  renderPrivateLinkPage,
+  renderPrivateLinkRefusal,
+  renderSlackSignInPage,
+} from "./private-link-page.ts";
 
 /** More than any link, so an anonymous caller cannot make the server read more. */
 const maxFormBytes = 16_384;
@@ -34,7 +39,7 @@ export interface PrivateLinkRoutesOptions {
   logger?: RuntimeLogger;
 }
 
-/** Making a private link (administrator) and the page it opens (public). */
+/** Making a private link (administrator) and the pages it opens (public). */
 export function createPrivateLinkRoutes({ privateLinks, logger }: PrivateLinkRoutesOptions): Hono {
   const app = new Hono();
 
@@ -73,7 +78,7 @@ export function createPrivateLinkRoutes({ privateLinks, logger }: PrivateLinkRou
       const view = await privateLinks.view(token, browserSecret);
       writeCookie(context, cookie, browserSecret, pageCookieMaxAgeSeconds);
       // Relative, so the form stays on the origin and mount path the page was served from.
-      return await renderPrivateLinkPage(context, view, "link", token);
+      return await renderSlackSignInPage(context, "link/slack", token, view.browser);
     } catch (error) {
       return refuseLink(context, error, logger);
     }
@@ -82,21 +87,60 @@ export function createPrivateLinkRoutes({ privateLinks, logger }: PrivateLinkRou
   // The default answer is an exception the server's error handler reports as its own failure.
   const formLimit = bodyLimit({ maxSize: maxFormBytes, onError: (context) => renderPrivateLinkRefusal(context, 413) });
 
-  app.post("/oauth/link", formLimit, async (context) => {
-    // The page posts to itself. The signed link is what authorizes; this turns away other sites' forms.
+  // The pages post to this server only. This turns away other sites' forms.
+  const sameSiteForm: MiddlewareHandler = async (context, next) => {
     const site = context.req.header("sec-fetch-site");
     if (site !== undefined && site !== "same-origin" && site !== "none") {
       logger?.warn({ errorCode: "cross_site_request" }, "private link refused");
       return renderPrivateLinkRefusal(context, 403);
     }
+    await next();
+  };
+
+  app.post("/oauth/link/slack", sameSiteForm, formLimit, async (context) => {
     try {
       const form = new URLSearchParams(await context.req.text());
       const token = form.get("token") ?? "";
       const pageCookie = await privateLinks.pageCookie(token);
-      const signIn = await privateLinks.confirm(token, {
+      const browserSecret = readCookie(context, pageCookie);
+      const url = await privateLinks.startSlackSignIn(token, {
         value: form.get("browser") ?? "",
-        secret: readCookie(context, pageCookie),
+        secret: browserSecret,
       });
+      // Renewed, so the cookie is still there when the person comes back.
+      writeCookie(context, pageCookie, browserSecret!, pageCookieMaxAgeSeconds);
+      return await renderMoveOnPage(context, url);
+    } catch (error) {
+      return refuseLink(context, error, logger);
+    }
+  });
+
+  app.get("/oauth/link/slack/callback", async (context) => {
+    const state = context.req.query("state") ?? "";
+    try {
+      const pageCookie = privateLinks.slackSignInCookie(state);
+      const browserSecret = readCookie(context, pageCookie);
+      const { token, view } = await privateLinks.finishSlackSignIn({
+        state,
+        // An error answer carries no code worth using.
+        code: context.req.query("error") === undefined ? context.req.query("code") : undefined,
+        browserSecret,
+        signal: context.req.raw.signal,
+      });
+      writeCookie(context, pageCookie, browserSecret!, pageCookieMaxAgeSeconds);
+      // Relative to this address, back to the path the link itself has.
+      return await renderPrivateLinkPage(context, view, "../../link", token);
+    } catch (error) {
+      return refuseLink(context, error, logger);
+    }
+  });
+
+  app.post("/oauth/link", sameSiteForm, formLimit, async (context) => {
+    try {
+      const form = new URLSearchParams(await context.req.text());
+      const token = form.get("token") ?? "";
+      const pageCookie = await privateLinks.pageCookie(token);
+      const signIn = await privateLinks.confirm(token, form.get("proof") ?? "", readCookie(context, pageCookie));
       removeCookie(context, pageCookie);
       const callbackCookie = { name: cookieName(signIn.state), secure: signIn.secure, path: signIn.cookiePath };
       writeCookie(context, callbackCookie, signIn.browserSecret, cookieMaxAgeSeconds);
@@ -190,7 +234,7 @@ function isFlowError(error: unknown): error is FlowError {
 function refuseLink(context: Context, error: unknown, logger: RuntimeLogger | undefined): Promise<Response> {
   if (error instanceof PrivateLinkError) {
     logger?.warn({ errorCode: error.code }, "private link refused");
-    return renderPrivateLinkRefusal(context, error.status);
+    return renderPrivateLinkRefusal(context, error.status, error.code);
   }
   if (isFlowError(error) || error instanceof ProviderDispatchRequestError) {
     logger?.warn({ errorCode: isFlowError(error) ? error.code : "rate_limited" }, "private link refused");

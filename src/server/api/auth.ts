@@ -158,6 +158,8 @@ function isPublicPath(path: string, method: string): boolean {
     path === "/oauth/callback" ||
     // The private link page: the signed link in the request is its credential.
     ((method === "GET" || method === "POST") && path === "/oauth/link") ||
+    (method === "POST" && path === "/oauth/link/slack") ||
+    (method === "GET" && path === "/oauth/link/slack/callback") ||
     path.startsWith("/oauth/callback/") ||
     (method === "GET" && path === "/api/auth/session") ||
     (method === "POST" && path === "/api/auth/logout") ||

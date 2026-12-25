@@ -49,6 +49,7 @@ This project is a fork of oomol-lab/open-connector v1.9.4. These upstream files 
 - `src/server/api/saas-project-routes.test.ts`
 - `src/server/cloudflare.test.ts`
 - `src/server/cloudflare.ts`
+- `src/server/cloudflare/cloudflare-env.ts`
 - `src/server/cloudflare/mcp-oauth.ts`
 - `src/server/connect-app.ts`
 - `src/server/connect-server.test.ts`

@@ -44,6 +44,9 @@ export interface ConnectAppOptions {
   secretCodec: ISecretCodec;
   /** The key behind `secretCodec`. Private links are signed with a key derived from it. */
   encryptionKey?: string;
+  /** The Slack app a private link's person signs in with. Without both values private links are off. */
+  slackClientId?: string;
+  slackClientSecret?: string;
   adminToken?: string;
   runtimeToken?: string;
   eventVerifyToken?: string;
@@ -170,6 +173,9 @@ export async function createConnectApp(options: ConnectAppOptions): Promise<Conn
     oauthFlow,
     people: options.runtimeDatabase.slackPersonStore,
     spentLinks: options.runtimeDatabase.spentLinkStore,
+    slackSignIns: options.runtimeDatabase.slackSignInStore,
+    slackClientId: options.slackClientId,
+    slackClientSecret: options.slackClientSecret,
     secretCodec: options.secretCodec,
     encryptionKey: options.encryptionKey,
     configuredOrigin: options.configuredOrigin,

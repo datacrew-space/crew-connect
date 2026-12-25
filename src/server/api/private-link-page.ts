@@ -1,5 +1,5 @@
 // Added for crew-connect. See NOTICE.md.
-import type { PrivateLinkView } from "../../oauth/private-link-service.ts";
+import type { PrivateLinkError, PrivateLinkView } from "../../oauth/private-link-service.ts";
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
@@ -16,7 +16,34 @@ async function hashStyles(): Promise<string> {
   return `'sha256-${Buffer.from(digest).toString("base64")}'`;
 }
 
-/** The page a private link opens. Agreeing posts the link back; nothing happens until then. */
+/**
+ * The page a private link opens. Whoever holds the link sees this, so it names no person, workspace, provider
+ * or connection.
+ */
+export function renderSlackSignInPage(
+  context: Context,
+  action: string,
+  token: string,
+  browser: string,
+): Promise<Response> {
+  return respond(
+    context,
+    200,
+    "Sign in with Slack",
+    `<div class="header">
+    <h1>Sign in with Slack to continue</h1>
+    <p>This link was made for one person. Sign in to Slack to show that it is you.</p>
+  </div>
+  <form class="actions" method="post" action="${escapeHtml(action)}">
+    <input type="hidden" name="token" value="${escapeHtml(token)}">
+    <input type="hidden" name="browser" value="${escapeHtml(browser)}">
+    <button class="button" type="submit">Sign in with Slack</button>
+  </form>`,
+    "'self'",
+  );
+}
+
+/** The page after the Slack sign-in. Agreeing posts the link back; nothing is spent until then. */
 export function renderPrivateLinkPage(
   context: Context,
   view: PrivateLinkView,
@@ -38,7 +65,7 @@ export function renderPrivateLinkPage(
   </div>
   <form class="actions" method="post" action="${escapeHtml(action)}">
     <input type="hidden" name="token" value="${escapeHtml(token)}">
-    <input type="hidden" name="browser" value="${escapeHtml(view.browser)}">
+    <input type="hidden" name="proof" value="${escapeHtml(view.proof)}">
     <button class="button" type="submit">Continue to ${provider}</button>
   </form>`,
     "'self'",
@@ -64,15 +91,29 @@ export function renderMoveOnPage(context: Context, url: string): Promise<Respons
   );
 }
 
-/** The one answer for a link or sign-in that cannot go on. It gives no internal reason. */
-export function renderPrivateLinkRefusal(context: Context, status: ContentfulStatusCode): Promise<Response> {
+const askForNewLink =
+  "This link or sign-in cannot be used. Ask for a new link and open it in one browser from start to finish.";
+
+/** The refusals the person can act on. Every other one reads the same. */
+const refusals: Partial<Record<PrivateLinkError["code"], string>> = {
+  private_link_unavailable: "Private links are not set up on this server.",
+  private_link_slack_failed: "Slack sign-in did not finish. Open the link again and try once more.",
+  private_link_wrong_account: "This link is not for the Slack account you signed in with.",
+};
+
+/** The answer for a link or sign-in that cannot go on. It gives no internal reason and names nothing. */
+export function renderPrivateLinkRefusal(
+  context: Context,
+  status: ContentfulStatusCode,
+  code?: PrivateLinkError["code"],
+): Promise<Response> {
   return respond(
     context,
     status,
     "Not connected",
     `<div class="header">
     <h1>Not connected</h1>
-    <p>This link or sign-in cannot be used. Ask for a new link and open it in one browser from start to finish.</p>
+    <p>${(code && refusals[code]) ?? askForNewLink}</p>
   </div>`,
     "'none'",
   );
