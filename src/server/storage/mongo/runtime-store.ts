@@ -21,6 +21,7 @@ import type { IRunLogStore, RunLog, RunLogListInput, RunLogPage, RunLogWriteResu
 import type { IRuntimeTokenStore, RuntimeTokenRecord } from "../runtime-token-service.ts";
 import type { ISaasProjectStore } from "../saas-project-store.ts";
 import type { ISlackPersonStore } from "../slack-person-store.ts";
+import type { ISlackSignInStore } from "../slack-sign-in-store.ts";
 import type { ISpentLinkStore } from "../spent-link-store.ts";
 import type { IdempotencyDocument, MongoTimeouts, RunDocument, RuntimeTokenDocument } from "./client.ts";
 import type { ClientSession, Collection, Document, Filter } from "mongodb";
@@ -35,7 +36,7 @@ import { createMongoConnectionRequestStore } from "./connection-request-store.ts
 import { MongoConnectionStore } from "./connection-store.ts";
 import { refusingStore } from "./disabled-stores.ts";
 import { MongoOAuthStateStore } from "./oauth-state-store.ts";
-import { MongoSlackPersonStore, MongoSpentLinkStore } from "./private-link-stores.ts";
+import { MongoSlackPersonStore, MongoSlackSignInStore, MongoSpentLinkStore } from "./private-link-stores.ts";
 
 export interface MongoRuntimeDatabaseOptions extends MongoTimeouts {
   logger?: RuntimeLogger;
@@ -54,6 +55,7 @@ export class MongoRuntimeDatabase implements RuntimeDatabase {
   readonly oauthStateStore: IOAuthStateStore;
   readonly slackPersonStore: ISlackPersonStore;
   readonly spentLinkStore: ISpentLinkStore;
+  readonly slackSignInStore: ISlackSignInStore;
   readonly runtimeTokenStore: IRuntimeTokenStore;
   readonly runtimePolicyStore: IRuntimePolicyStore;
   readonly runLogStore: IRunLogStore;
@@ -71,6 +73,7 @@ export class MongoRuntimeDatabase implements RuntimeDatabase {
     this.oauthStateStore = new MongoOAuthStateStore(mongo, codec);
     this.slackPersonStore = new MongoSlackPersonStore(mongo);
     this.spentLinkStore = new MongoSpentLinkStore(mongo);
+    this.slackSignInStore = new MongoSlackSignInStore(mongo);
     this.oauthClientConfigStore = new MongoOAuthClientConfigStore(mongo, codec);
     this.runtimeTokenStore = new MongoRuntimeTokenStore(mongo.collections.tokens);
     this.runtimePolicyStore = new MongoRuntimePolicyStore(mongo);
@@ -105,6 +108,7 @@ export class MongoRuntimeDatabase implements RuntimeDatabase {
       c.runs,
       c.idempotency,
       c.slackPeople,
+      c.slackSignIns,
     ] as unknown as Collection<Document>[];
     const generation = crypto.randomUUID();
     await this.mongo.transaction(async (session) => {
@@ -125,6 +129,8 @@ export class MongoRuntimeDatabase implements RuntimeDatabase {
       await this.reencrypt(c.states, "value", nextSecretCodec, session);
       await this.reencrypt(c.requests, "value", nextSecretCodec, session);
       await this.reencrypt(c.idempotency, "response_value", nextSecretCodec, session);
+      // Voided like the links they carry, which the new key no longer verifies.
+      await c.slackSignIns.deleteMany({}, { session });
     });
   }
 

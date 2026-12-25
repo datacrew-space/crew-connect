@@ -16,6 +16,7 @@
   // Optional ChatGPT-compatible MCP OAuth: create a dedicated KV namespace, then enable:
   // "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "<oauth-kv-id>" }],
   // Also set OOMOL_CONNECT_ORIGIN, OOMOL_CONNECT_ADMIN_TOKEN and OOMOL_CONNECT_ENCRYPTION_KEY.
+  // Private account links also need OOMOL_CONNECT_SLACK_CLIENT_ID and the secret OOMOL_CONNECT_SLACK_CLIENT_SECRET.
   "triggers": { "crons": ["* * * * *"] },
   "observability": {
     "enabled": true,

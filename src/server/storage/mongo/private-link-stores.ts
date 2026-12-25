@@ -1,6 +1,7 @@
 // Added for crew-connect. See NOTICE.md.
 import type { OwnerId } from "../../../owner.ts";
 import type { ISlackPersonStore } from "../slack-person-store.ts";
+import type { ISlackSignInStore } from "../slack-sign-in-store.ts";
 import type { ISpentLinkStore } from "../spent-link-store.ts";
 import type { MongoSession } from "./client.ts";
 
@@ -30,6 +31,41 @@ export class MongoSlackPersonStore implements ISlackPersonStore {
     const person = await slackPeople.findOne(pair);
     if (!person) throw new Error("The Slack person was removed while its owner was being read.");
     return person.owner as OwnerId;
+  }
+
+  async findOwner(workspaceId: string, userId: string): Promise<OwnerId | undefined> {
+    const pair = { workspace_id: text(workspaceId), user_id: text(userId) };
+    const person = await this.mongo.collections.slackPeople.findOne(pair);
+    return person?.owner as OwnerId | undefined;
+  }
+}
+
+export class MongoSlackSignInStore implements ISlackSignInStore {
+  private readonly mongo: MongoSession;
+
+  constructor(mongo: MongoSession) {
+    this.mongo = mongo;
+  }
+
+  async save(state: string, browserHash: string, value: string, expiresAt: string): Promise<void> {
+    const { slackSignIns } = this.mongo.collections;
+    await slackSignIns.deleteMany({ expires_at: { $lte: new Date().toISOString() } });
+    await slackSignIns.insertOne({
+      _id: text(state),
+      browser_hash: text(browserHash),
+      value: text(value),
+      expires_at: text(expiresAt),
+    });
+  }
+
+  /** Read and delete in one step, so one caller gets the value. */
+  async take(state: string, browserHash: string): Promise<string | undefined> {
+    const row = await this.mongo.collections.slackSignIns.findOneAndDelete({
+      _id: text(state),
+      browser_hash: text(browserHash),
+      expires_at: { $gt: new Date().toISOString() },
+    });
+    return row?.value;
   }
 }
 

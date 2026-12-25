@@ -6,6 +6,8 @@ import type { RequestTransaction } from "./connection-request-store.ts";
 export interface ISlackPersonStore {
   /** The owner of this pair, created on first use. Two simultaneous first uses get the same one. */
   ownerFor(workspaceId: string, userId: string): Promise<OwnerId>;
+  /** The owner of this pair, or undefined. Never creates one. */
+  findOwner(workspaceId: string, userId: string): Promise<OwnerId | undefined>;
 }
 
 /** Slack workspace and user ids are short runs of capital letters and digits. */
@@ -30,5 +32,12 @@ export class SqlSlackPersonStore implements ISlackPersonStore {
       },
     ]);
     return row.owner as OwnerId;
+  }
+
+  async findOwner(workspaceId: string, userId: string): Promise<OwnerId | undefined> {
+    const [[row]] = await this.transaction([
+      { sql: "select owner from slack_people where workspace_id = ? and user_id = ?", values: [workspaceId, userId] },
+    ]);
+    return row?.owner as OwnerId | undefined;
   }
 }
