@@ -1,8 +1,11 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ActionDefinition, JsonSchema } from "../../core/types.ts";
 
 import { s } from "../../core/json-schema.ts";
 import { defineProviderAction } from "../../core/provider-definition.ts";
 import {
+  googleCalendarCalendarListReadonlyScope,
+  googleCalendarEventsFreeBusyScope,
   googlecalendarAclReadScopes,
   googlecalendarAclWriteScopes,
   googlecalendarCalendarsWriteScopes,
@@ -728,12 +731,19 @@ export type GooglecalendarActionName =
   | "add_attendee"
   | "remove_attendee";
 
+/** Actions Google also accepts a narrower scope for. */
+const narrowScopeAlternatives = new Map<string, string[][]>([
+  ["list_calendars", [[googleCalendarCalendarListReadonlyScope]]],
+  ["free_busy_query", [[googleCalendarEventsFreeBusyScope]]],
+]);
+
 export const googlecalendarActions: ActionDefinition[] = actions.map((source) =>
   defineProviderAction(service, {
     name: source.name,
     operationType: source.operationType,
     description: source.description,
     requiredScopes: source.requiredScopes,
+    alternativeScopes: narrowScopeAlternatives.get(source.name),
     inputSchema: source.inputSchema,
     outputSchema: source.outputSchema,
   }),

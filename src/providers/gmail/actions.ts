@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ActionDefinition, JsonSchema } from "../../core/types.ts";
 
 import { s } from "../../core/json-schema.ts";
@@ -218,6 +219,14 @@ const filter = s.object(
   },
 );
 
+/** Broader Gmail grants that also cover an action declared with a narrower one. */
+function alternativeScopesFor(requiredScopes: string[]): string[][] | undefined {
+  if (requiredScopes === gmailSendScopes) return [gmailComposeScopes, gmailModifyScopes];
+  if (requiredScopes === gmailReadScopes || requiredScopes === gmailComposeScopes) return [gmailModifyScopes];
+  if (requiredScopes.includes(gmailSendScopes[0]!)) return [gmailModifyScopes];
+  return undefined;
+}
+
 const action = (input: {
   name: string;
   operationType: ActionDefinition["operationType"];
@@ -232,6 +241,7 @@ const action = (input: {
     operationType: input.operationType,
     description: input.description,
     requiredScopes: input.requiredScopes,
+    alternativeScopes: alternativeScopesFor(input.requiredScopes),
     inputSchema: s.object(input.properties ?? {}, {
       required: input.required,
       description: "The input payload for this action.",

@@ -1,8 +1,14 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ActionDefinition, JsonSchema } from "../../core/types.ts";
 
 import { s } from "../../core/json-schema.ts";
 import { defineProviderAction } from "../../core/provider-definition.ts";
-import { googleDriveFullScope, googleDriveMetadataReadonlyScope, googleDriveReadonlyScope } from "./scopes.ts";
+import {
+  googleDriveFileScope,
+  googleDriveFullScope,
+  googleDriveMetadataReadonlyScope,
+  googleDriveReadonlyScope,
+} from "./scopes.ts";
 
 const service = "googledrive";
 
@@ -7471,6 +7477,16 @@ const actionSources: GoogledriveActionSource[] = [
   },
 ];
 
+/** Resources whose methods Google also accepts `drive.file` for, within the files the app can see. */
+const driveFileResources = new Set(["about", "changes", "comments", "files", "permissions", "replies", "revisions"]);
+
+function alternativeScopesFor(action: GoogledriveActionSource): string[][] | undefined {
+  if (!driveFileResources.has(action.name.split(".", 1)[0]!)) return undefined;
+  return action.operationType === "read"
+    ? [[googleDriveFileScope], [googleDriveReadonlyScope], [googleDriveFullScope]]
+    : [[googleDriveFileScope]];
+}
+
 export const googledriveActions: ActionDefinition[] = actionSources.map((action) =>
-  defineProviderAction(service, action),
+  defineProviderAction(service, { ...action, alternativeScopes: alternativeScopesFor(action) }),
 );

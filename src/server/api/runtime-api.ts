@@ -62,6 +62,7 @@ export interface RuntimeActionMetadata {
   description: string;
   operationType: RuntimeActionDefinition["operationType"];
   requiredScopes: string[];
+  alternativeScopes?: string[][];
   providerPermissions: string[];
   inputSchema: RuntimeActionDefinition["inputSchema"];
   outputSchema: RuntimeActionDefinition["outputSchema"];
@@ -134,6 +135,7 @@ export function serializeRuntimeAction(action: RuntimeActionDefinition): Runtime
     description: action.description,
     operationType: action.operationType,
     requiredScopes: action.requiredScopes,
+    alternativeScopes: action.alternativeScopes,
     providerPermissions: action.providerPermissions,
     inputSchema: action.inputSchema,
     outputSchema: action.outputSchema,

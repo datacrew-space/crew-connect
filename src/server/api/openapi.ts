@@ -783,6 +783,7 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
               description: "Whether the action reads, changes, or destructively changes provider state.",
             },
             requiredScopes: jsonSchema.array(jsonSchema.string()),
+            alternativeScopes: jsonSchema.array(jsonSchema.array(jsonSchema.string())),
             providerPermissions: jsonSchema.array(jsonSchema.string()),
             inputSchema: jsonSchema.unknownObject("Normalized JSON Schema for the action input."),
             outputSchema: jsonSchema.unknownObject("Normalized JSON Schema for the action output."),
