@@ -7481,7 +7481,7 @@ const actionSources: GoogledriveActionSource[] = [
 const driveFileResources = new Set(["about", "changes", "comments", "files", "permissions", "replies", "revisions"]);
 
 function alternativeScopesFor(action: GoogledriveActionSource): string[][] | undefined {
-  if (!driveFileResources.has(action.name.split(".", 1)[0]!)) return undefined;
+  if (action.name === "files.emptyTrash" || !driveFileResources.has(action.name.split(".", 1)[0]!)) return undefined;
   return action.operationType === "read"
     ? [[googleDriveFileScope], [googleDriveReadonlyScope], [googleDriveFullScope]]
     : [[googleDriveFileScope]];

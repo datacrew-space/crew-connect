@@ -85,7 +85,7 @@ describe("narrow Google scopes", () => {
     expect(action(id).alternativeScopes).toEqual(alternativeScopes);
   });
 
-  it("does not offer drive.file for shared drive administration", () => {
-    expect(action("googledrive.drives.create").alternativeScopes).toBeUndefined();
+  it.each(["googledrive.drives.create", "googledrive.files.emptyTrash"])("does not offer drive.file for %s", (id) => {
+    expect(action(id).alternativeScopes).toBeUndefined();
   });
 });
