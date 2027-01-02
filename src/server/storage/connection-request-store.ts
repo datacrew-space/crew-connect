@@ -5,10 +5,12 @@ import type { OAuthAuthorizationState } from "../../oauth/oauth-flow-service.ts"
 import type { OwnerId } from "../../owner.ts";
 import type { SecretRecord } from "../secrets/secret-records.ts";
 import type { SecretVault } from "../secrets/secret-vault.ts";
+import type { LinkedApproval } from "./client-app-store.ts";
 import type { RuntimeRow } from "./runtime-sql.ts";
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import { secretRecords } from "../secrets/secret-records.ts";
+import { endApprovals } from "./client-app-store.ts";
 import { initializeRetirement, lockRetirement, retirementMatches } from "./connection-retirement.ts";
 import { queueSaasConnections, queueSaasRequests } from "./saas-project-store.ts";
 
@@ -32,6 +34,8 @@ export interface PendingConnectionRequest extends OAuthAuthorizationState {
   target?: Pick<StoredConnection, "id" | "revision">;
   /** Hash of the secret held by the one browser that may claim this request. Absent: any callback may. */
   browserBindingHash?: string;
+  /** The app this sign-in was made through. Only that app is approved once the account is linked. */
+  approval?: LinkedApproval;
 }
 
 /** What a pending request keeps of its browser secret. */
@@ -275,6 +279,7 @@ export class ConnectionRequestStore {
           where kind = 'local' and id = ? and phase = 'processing' and exists (select 1 from connections where id = ? and revision = ?)`,
         values: [id, now.getTime(), pending.connectionRequestId, id, revision],
       },
+      endApprovals(pending.owner, revision, credential),
     ]);
     return results[3].length ? id : undefined;
   }

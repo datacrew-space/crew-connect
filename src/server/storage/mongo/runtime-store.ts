@@ -9,6 +9,7 @@ import type { OwnerId } from "../../../owner.ts";
 import type { TriggerStore } from "../../../triggers/store.ts";
 import type { ISecretCodec } from "../../secrets/secret-codec-core.ts";
 import type { SecretRecord } from "../../secrets/secret-records.ts";
+import type { IClientAppStore } from "../client-app-store.ts";
 import type { IConnectionRequestStore } from "../connection-request-store.ts";
 import type {
   CompleteIdempotencyInput,
@@ -34,6 +35,7 @@ import { secretContext, secretRecords } from "../../secrets/secret-records.ts";
 import { MemoryOwnerKeyStore, SecretVault } from "../../secrets/secret-vault.ts";
 import { parseJson, readRunLogRow, readRuntimePolicyRow, readRuntimeTokenRow } from "../runtime-sql.ts";
 import { decodeRunLogCursor, DEFAULT_RUN_LIMIT, encodeRunLogCursor } from "../runtime-store.ts";
+import { MongoClientAppStore } from "./client-app-store.ts";
 import { isDuplicateKey, MongoSession, text } from "./client.ts";
 import { createMongoConnectionRequestStore } from "./connection-request-store.ts";
 import { MongoConnectionStore } from "./connection-store.ts";
@@ -60,6 +62,7 @@ export class MongoRuntimeDatabase implements RuntimeDatabase {
   readonly slackPersonStore: ISlackPersonStore;
   readonly spentLinkStore: ISpentLinkStore;
   readonly slackSignInStore: ISlackSignInStore;
+  readonly clientAppStore: IClientAppStore;
   readonly runtimeTokenStore: IRuntimeTokenStore;
   readonly runtimePolicyStore: IRuntimePolicyStore;
   readonly runLogStore: IRunLogStore;
@@ -79,6 +82,7 @@ export class MongoRuntimeDatabase implements RuntimeDatabase {
     this.slackPersonStore = new MongoSlackPersonStore(mongo);
     this.spentLinkStore = new MongoSpentLinkStore(mongo);
     this.slackSignInStore = new MongoSlackSignInStore(mongo);
+    this.clientAppStore = new MongoClientAppStore(mongo);
     this.oauthClientConfigStore = new MongoOAuthClientConfigStore(mongo, codec);
     this.runtimeTokenStore = new MongoRuntimeTokenStore(mongo.collections.tokens);
     this.runtimePolicyStore = new MongoRuntimePolicyStore(mongo);
@@ -114,6 +118,8 @@ export class MongoRuntimeDatabase implements RuntimeDatabase {
       c.idempotency,
       c.slackPeople,
       c.slackSignIns,
+      c.clientApps,
+      c.appApprovals,
       c.ownerKeys,
     ] as unknown as Collection<Document>[];
     const generation = crypto.randomUUID();
@@ -197,6 +203,7 @@ export class MongoRuntimeDatabase implements RuntimeDatabase {
       await c.requests.deleteMany(match, { session });
       await c.idempotency.deleteMany(match, { session });
       await c.tokens.deleteMany(match, { session });
+      await c.appApprovals.deleteMany(match, { session });
       await c.ownerKeys.deleteOne({ _id: text(owner) }, { session });
     });
   }

@@ -2116,6 +2116,13 @@ function connectionManagementPaths(): Record<string, unknown> {
                   description: "Exactly the scopes to ask for, including any the provider always requires.",
                 }),
                 displayName: jsonSchema.string({ description: "The person's Slack name, shown on the page." }),
+                appId: jsonSchema.string({
+                  description: "A registered app that linking the account also approves, and no other app.",
+                }),
+                actions: jsonSchema.array(jsonSchema.string(), {
+                  minItems: 1,
+                  description: "With appId: the actions that app may run on the connection.",
+                }),
               },
               { required: ["workspaceId", "userId", "service", "connectionName", "scopes", "displayName"] },
             ),

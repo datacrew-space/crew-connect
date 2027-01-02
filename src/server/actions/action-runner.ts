@@ -11,7 +11,7 @@ import type {
   ExecutionResult,
   TransitFileWriter,
 } from "../../core/types.ts";
-import type { ExecutionTarget } from "../../execution-target.ts";
+import type { AppGrant, ExecutionTarget } from "../../execution-target.ts";
 import type { MarketplaceService } from "../../marketplace/marketplace-service.ts";
 import type { OwnerId } from "../../owner.ts";
 import type { IProviderLoader } from "../../providers/provider-loader.ts";
@@ -54,6 +54,8 @@ export interface RunActionInput {
   connectionId?: string;
   policy: ActionPolicySnapshot;
   runtimeTokenId?: string;
+  /** Set for a run made with an app key. */
+  appGrant?: AppGrant;
   signal?: AbortSignal;
 }
 
@@ -132,6 +134,7 @@ export class ActionRunner {
           actionId: action.id,
           marketplace: this.options.marketplace,
           policy: input.policy,
+          appGrant: input.appGrant,
           signal: input.signal,
         });
         const executor =
@@ -241,6 +244,7 @@ export class ActionRunner {
       connectionId: connection?.summary?.id,
       connectionProfile: connection?.summary?.profile,
       runtimeTokenId: input.runtimeTokenId,
+      app: input.appGrant?.app,
       policy,
       inputSummary: summarizeForRunLog(input.input),
       outputSummary: result.ok ? summarizeForRunLog(result.output) : undefined,

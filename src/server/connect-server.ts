@@ -17,6 +17,7 @@ import type { TriggerMaintenance } from "../triggers/maintenance.ts";
 import type { TriggerRunner } from "../triggers/trigger-runner.ts";
 import type { LocalAuthOptions } from "./api/auth.ts";
 import type { PolicySnapshotProvider } from "./api/policy-snapshot.ts";
+import type { ClientAppService } from "./client-apps/client-app-service.ts";
 import type { ITransitFileService } from "./files/transit-file-store.ts";
 import type { IIdempotencyStore } from "./storage/idempotency-store.ts";
 import type { IRuntimePolicyStore } from "./storage/runtime-policy-store.ts";
@@ -34,6 +35,7 @@ import { SaasError } from "../saas/saas-client.ts";
 import { ActionRunner } from "./actions/action-runner.ts";
 import { clearLocalAuthCookie, createLocalAuthMiddleware, readLocalAuthSession } from "./api/auth.ts";
 import { getResponseCachePolicy } from "./api/cache-policy.ts";
+import { createClientAppRoutes } from "./api/client-app-routes.ts";
 import { createConnectionRoutes } from "./api/connection-routes.ts";
 import { createConsoleCatalogRoutes } from "./api/console-catalog-routes.ts";
 import { createConsoleOAuthRoutes } from "./api/console-oauth-routes.ts";
@@ -81,6 +83,7 @@ export interface IConnectServerOptions {
   oauthClientConfigs: OAuthClientConfigService;
   oauthFlow: OAuthFlowService;
   privateLinks?: PrivateLinkService;
+  clientApps?: ClientAppService;
   runtimeTokens: RuntimeTokenService;
   actions: ActionRunner;
   triggers?: TriggerRunner;
@@ -211,10 +214,12 @@ export class ConnectServer {
         actions: this.options.actions,
         idempotency: this.options.idempotency,
         proxyRunner: this.proxyRunner,
+        clientApps: this.options.clientApps,
         getPolicySnapshot: this.getPolicySnapshot,
       }),
     );
     app.route("/v1", createConnectionRoutes(this.options));
+    if (this.options.clientApps) app.route("/", createClientAppRoutes(this.options.clientApps));
 
     // Triggers and protocols
     app.route(

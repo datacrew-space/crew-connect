@@ -6,6 +6,7 @@ import type { OwnerId } from "../owner.ts";
 import type { IProviderLoader } from "../providers/provider-loader.ts";
 import type { SaasOAuthService } from "../saas/saas-oauth-service.ts";
 import type { ISecretCodec } from "../server/secrets/secret-codec-core.ts";
+import type { LinkedApproval } from "../server/storage/client-app-store.ts";
 import type {
   IConnectionRequestStore,
   PendingConnectionRequest,
@@ -112,6 +113,13 @@ export interface OAuthFlowServiceOptions {
   saasOAuth?: SaasOAuthService;
   secretCodec?: ISecretCodec;
   isCustomClientConfigAllowed?: (service: string) => boolean;
+  /** Called once a sign-in made through an app has stored its connection. */
+  approveLinked?: (
+    owner: OwnerId,
+    connectionId: string,
+    authorizationId: string,
+    approval: LinkedApproval,
+  ) => Promise<void>;
 }
 
 /**
@@ -132,6 +140,7 @@ export class OAuthFlowService {
   private readonly connections: ConnectionService;
   private readonly providerLoader: IProviderLoader;
   private readonly states: IOAuthStateStore;
+  private readonly approveLinked: OAuthFlowServiceOptions["approveLinked"];
   private readonly requests: IConnectionRequestStore;
   private readonly stateMaxAgeMs: number;
   private readonly saasOAuth?: SaasOAuthService;
@@ -144,6 +153,7 @@ export class OAuthFlowService {
     this.connections = input.connections;
     this.providerLoader = input.providerLoader;
     this.states = input.states;
+    this.approveLinked = input.approveLinked;
     this.requests = input.requests;
     this.stateMaxAgeMs = input.stateMaxAgeMs ?? 15 * 60 * 1000;
     this.secretCodec = input.secretCodec;
@@ -499,6 +509,9 @@ export class OAuthFlowService {
             }
           }
           throw new OAuthFlowError("request_key_conflict", "The connection changed during authorization.");
+        }
+        if (request.approval) {
+          await this.approveLinked?.(request.owner, appId, pending.state, request.approval);
         }
       } else {
         await this.connections.setOAuthCredential(

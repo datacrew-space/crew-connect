@@ -1,8 +1,10 @@
 // Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CatalogStore } from "../../catalog-store.ts";
 import type { ActionPolicySnapshot } from "../../core/action-policy.ts";
+import type { AppGrant } from "../../execution-target.ts";
 import type { OwnerId } from "../../owner.ts";
 import type { ActionRunner } from "../actions/action-runner.ts";
+import type { ClientAppService } from "../client-apps/client-app-service.ts";
 import type { ProxyRunner } from "../proxy/proxy-runner.ts";
 import type { IIdempotencyStore } from "../storage/idempotency-store.ts";
 import type { RuntimeGrant } from "../storage/runtime-token-service.ts";
@@ -13,6 +15,7 @@ import { Hono } from "hono";
 import { ConnectionError } from "../../connection-error.ts";
 import { defaultConnectionName } from "../../connection-service.ts";
 import { optionalString } from "../../core/cast.ts";
+import { appApprovalRefusal } from "../../execution-target.ts";
 import {
   ActionInputDepthError,
   createIdempotencyExpiry,
@@ -20,9 +23,9 @@ import {
   hashIdempotencyKey,
   readIdempotencyKey,
 } from "../actions/action-idempotency.ts";
-import { readRuntimeGrant } from "./auth.ts";
+import { readAppCaller, readRuntimeGrant } from "./auth.ts";
 import { HttpRequestError, readConnectionName, readJsonBody } from "./http-utils.ts";
-import { readRequestOwner } from "./request-owner.ts";
+import { ownerHeader, readOwnerValue, readRequestOwner } from "./request-owner.ts";
 import {
   mapConnectionErrorStatus,
   serializeProxyFailure,
@@ -39,8 +42,12 @@ export interface RuntimeExecutionRoutesOptions {
   actions: ActionRunner;
   idempotency: IIdempotencyStore;
   proxyRunner: ProxyRunner;
+  clientApps?: ClientAppService;
   getPolicySnapshot: (context: Context) => Promise<ActionPolicySnapshot>;
 }
+
+/** How an app marks a scheduled job's request. Any value but `false` counts as marked. */
+export const scheduledHeader = "x-oo-connector-scheduled";
 
 /** Action execution and proxy dispatch routes under /v1. */
 export function createRuntimeExecutionRoutes({
@@ -48,6 +55,7 @@ export function createRuntimeExecutionRoutes({
   actions,
   idempotency,
   proxyRunner,
+  clientApps,
   getPolicySnapshot,
 }: RuntimeExecutionRoutesOptions): Hono {
   const app = new Hono();
@@ -61,6 +69,7 @@ export function createRuntimeExecutionRoutes({
     runtimeGrant: RuntimeGrant | undefined,
     signal: AbortSignal | undefined,
     connectionId?: string,
+    appGrant?: AppGrant,
   ): Promise<RuntimeActionHttpResult> => {
     try {
       const run = await actions.run({
@@ -72,6 +81,7 @@ export function createRuntimeExecutionRoutes({
         connectionId,
         policy,
         runtimeTokenId: runtimeGrant?.tokenId,
+        appGrant,
         signal,
       });
       if (!run) {
@@ -108,12 +118,36 @@ export function createRuntimeExecutionRoutes({
       return writeRuntimeFailure(context, unknownActionFailure(actionId));
     }
 
-    const owner = readRequestOwner(context);
+    // Only this route takes an owner from an app, and only to look for that person's approval of it.
+    const appCaller = readAppCaller(context);
+    const owner = appCaller ? readOwnerValue(context.req.header(ownerHeader)) : readRequestOwner(context);
     const body = await readJsonBody(context);
     const input = body.input ?? {};
     const connectionName = readConnectionName(context, body);
     const connectionId = optionalString(context.req.header("x-oo-connector-app-id"));
     const runtimeGrant = readRuntimeGrant(context);
+    let appGrant: AppGrant | undefined;
+    if (appCaller) {
+      // Before the policy and before a saved answer is looked up, so a withdrawal takes effect at once.
+      const scheduled = context.req.header(scheduledHeader);
+      appGrant = await clientApps?.authorize({
+        app: appCaller,
+        owner,
+        service: action.service,
+        connectionName,
+        connectionId,
+        actionId,
+        scheduled: scheduled !== undefined && scheduled !== "false",
+      });
+      if (!appGrant) {
+        return writeRuntimeFailure(context, {
+          status: 403,
+          errorCode: appApprovalRefusal.code,
+          message: appApprovalRefusal.message,
+          meta: { actionId },
+        });
+      }
+    }
     let policy: ActionPolicySnapshot;
     try {
       policy = await getPolicySnapshot(context);
@@ -137,6 +171,7 @@ export function createRuntimeExecutionRoutes({
           runtimeGrant,
           context.req.raw.signal,
           connectionId,
+          appGrant,
         ),
       );
     }
@@ -162,12 +197,14 @@ export function createRuntimeExecutionRoutes({
           runtimeGrant,
           context.req.raw.signal,
           connectionId,
+          appGrant,
         ),
       );
     }
 
     const now = new Date();
-    const keyHash = hashIdempotencyKey(idempotencyKey.key);
+    // Each app has keys of its own. No header value holds a line break, so no other caller reaches them.
+    const keyHash = hashIdempotencyKey(appCaller ? `app ${appCaller.id}\n${idempotencyKey.key}` : idempotencyKey.key);
     let requestHash: string;
     try {
       requestHash = hashActionRequest({
@@ -176,6 +213,7 @@ export function createRuntimeExecutionRoutes({
         connectionId,
         input,
         runtimeTokenId: runtimeGrant?.tokenId,
+        appGrant,
       });
     } catch (error) {
       if (!(error instanceof ActionInputDepthError)) {
@@ -227,6 +265,7 @@ export function createRuntimeExecutionRoutes({
       runtimeGrant,
       context.req.raw.signal,
       connectionId,
+      appGrant,
     );
     const completed = await idempotency.complete({
       owner,

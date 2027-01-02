@@ -6,10 +6,11 @@ import { notFound } from "./http-utils.ts";
 
 /**
  * Who may reach a route. `owner-scoped` needs a runtime or administrator credential, `admin-only` needs the
- * administrator token, `public` needs none, and `disabled` answers 404 to everyone. A class only says who is let in:
+ * administrator token, `app-only` needs an app key,
+ * `public` needs none, and `disabled` answers 404 to everyone. A class only says who is let in:
  * a route that touches owner records also reads one owner with `readRequestOwner`.
  */
-export type RouteClass = "public" | "owner-scoped" | "admin-only" | "disabled";
+export type RouteClass = "public" | "owner-scoped" | "app-only" | "admin-only" | "disabled";
 
 /**
  * The class of every HTTP and MCP route on the application, keyed by method and registered path.
@@ -39,6 +40,8 @@ export const routeClasses: ReadonlyMap<string, RouteClass> = new Map<string, Rou
   ["DELETE /mcp", "owner-scoped"],
   ["GET /mcp/tools", "owner-scoped"],
   ["GET /api/files/:fileId", "owner-scoped"],
+
+  ["POST /v1/approval-links", "app-only"],
 
   ["GET /v1/providers/:service/setup", "admin-only"],
   ["GET /v1/connections", "admin-only"],
@@ -77,6 +80,12 @@ export const routeClasses: ReadonlyMap<string, RouteClass> = new Map<string, Rou
   ["POST /api/oauth/connection-requests", "admin-only"],
   ["POST /api/oauth/authorizations", "admin-only"],
   ["POST /api/oauth/private-links", "admin-only"],
+  ["POST /api/oauth/approval-pages", "admin-only"],
+  ["GET /api/client-apps", "admin-only"],
+  ["POST /api/client-apps", "admin-only"],
+  ["DELETE /api/client-apps/:id", "admin-only"],
+  ["GET /api/app-approvals", "admin-only"],
+  ["DELETE /api/app-approvals/:id", "admin-only"],
 
   // Console sign-in, which only the disabled web console uses.
   ["GET /api/auth/session", "disabled"],

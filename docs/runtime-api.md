@@ -511,6 +511,8 @@ These endpoints power the Web Console, examples, and setup scripts:
 - `GET /oauth/callback`
 - `POST /api/oauth/private-links` — makes a [private account link](credentials.md#private-account-links).
   `GET /oauth/link` and `POST /oauth/link` are the public page it opens.
+- `/api/client-apps`, `/api/app-approvals` and `/api/oauth/approval-pages` — register apps and manage their
+  [approvals](credentials.md#app-approvals).
 - `GET /api/runtime-tokens`
 - `POST /api/runtime-tokens`
 - `PUT /api/runtime-tokens/:id`

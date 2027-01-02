@@ -29,6 +29,7 @@ import { parseRuntimeActionHttpResult } from "../../api/runtime-api.ts";
 import { PlainTextSecretCodec } from "../../secrets/secret-codec-core.ts";
 import { secretContext, secretRecords } from "../../secrets/secret-records.ts";
 import { SecretVault } from "../../secrets/secret-vault.ts";
+import { SqlClientAppStore } from "../client-app-store.ts";
 import { ConnectionRequestStore } from "../connection-request-store.ts";
 import { SqlConnectionStore } from "../connection-store.ts";
 import { defaultMigrationSource } from "../migration-source.ts";
@@ -84,6 +85,7 @@ export class SqliteRuntimeDatabase implements RuntimeDatabase {
   readonly slackPersonStore: SqlSlackPersonStore;
   readonly spentLinkStore: SqlSpentLinkStore;
   readonly slackSignInStore: SqlSlackSignInStore;
+  readonly clientAppStore: SqlClientAppStore;
   readonly runtimeTokenStore: SqliteRuntimeTokenStore;
   readonly runtimePolicyStore: SqliteRuntimePolicyStore;
   readonly runLogStore: SqliteRunLogStore;
@@ -111,6 +113,7 @@ export class SqliteRuntimeDatabase implements RuntimeDatabase {
     this.slackPersonStore = new SqlSlackPersonStore(transaction);
     this.spentLinkStore = new SqlSpentLinkStore(transaction);
     this.slackSignInStore = new SqlSlackSignInStore(transaction);
+    this.clientAppStore = new SqlClientAppStore(transaction);
     this.runtimeTokenStore = new SqliteRuntimeTokenStore(this.database);
     this.runtimePolicyStore = new SqliteRuntimePolicyStore(this.database);
     this.runLogStore = new SqliteRunLogStore(this.database, options.runLimit ?? DEFAULT_RUN_LIMIT);
@@ -174,6 +177,8 @@ export class SqliteRuntimeDatabase implements RuntimeDatabase {
       delete from provider_preferences;
       delete from slack_people;
       delete from slack_sign_ins;
+      delete from client_apps;
+      delete from app_approvals;
       delete from owner_keys;
     `);
     });

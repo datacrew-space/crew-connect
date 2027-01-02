@@ -85,6 +85,7 @@ We follow a coordinated disclosure process:
 - Credential storage and at-rest encryption (`src/server/secrets/*`), key handling, and token
   management.
 - Runtime authentication and authorization: the admin bearer token, runtime tokens (`oct_…`),
+  app keys (`oca_…`) and app approvals,
   session cookies, and the OAuth authorization/callback flow.
 - Leakage of secrets through API responses, run logs, or error messages (log redaction bypasses).
 - Action allow/block policy bypass, SSRF, injection, path traversal, or transit-file abuse in the

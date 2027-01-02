@@ -11,6 +11,7 @@ import type { MongoSession } from "./client.ts";
 
 import { secretRecords } from "../../secrets/secret-records.ts";
 import { matchesBrowserBinding } from "../connection-request-store.ts";
+import { endMongoApprovals } from "./client-app-store.ts";
 import { isDuplicateKey, text } from "./client.ts";
 import { providerAccountId } from "./connection-store.ts";
 import { MongoUnsupportedStorageError } from "./disabled-stores.ts";
@@ -177,6 +178,7 @@ export class MongoConnectionRequestStore implements Pick<
         // A connection already under this name fails the unique index, as the SQL primary key does.
         await connections.insertOne({ _id: id, ...key, ...fields }, { session });
       }
+      await endMongoApprovals(this.mongo, id, credential, session);
       await requests.updateOne(
         request,
         { $set: { phase: "completed", status: "connected", app_id: id, value: null, updated_at: now.getTime() } },

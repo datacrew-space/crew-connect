@@ -31,6 +31,7 @@ import { parseRuntimeActionHttpResult } from "../../api/runtime-api.ts";
 import { PlainTextSecretCodec } from "../../secrets/secret-codec-core.ts";
 import { secretContext, secretRecords } from "../../secrets/secret-records.ts";
 import { SecretVault } from "../../secrets/secret-vault.ts";
+import { SqlClientAppStore } from "../client-app-store.ts";
 import { ConnectionRequestStore } from "../connection-request-store.ts";
 import { SqlConnectionStore } from "../connection-store.ts";
 import { SqlOAuthStateStore } from "../oauth-state-store.ts";
@@ -72,6 +73,7 @@ export class PostgresRuntimeDatabase implements RuntimeDatabase {
   readonly slackPersonStore: SqlSlackPersonStore;
   readonly spentLinkStore: SqlSpentLinkStore;
   readonly slackSignInStore: SqlSlackSignInStore;
+  readonly clientAppStore: SqlClientAppStore;
   readonly runtimeTokenStore: IRuntimeTokenStore;
   readonly runtimePolicyStore: IRuntimePolicyStore;
   readonly runLogStore: IRunLogStore;
@@ -112,6 +114,7 @@ export class PostgresRuntimeDatabase implements RuntimeDatabase {
     this.slackPersonStore = new SqlSlackPersonStore(transaction);
     this.spentLinkStore = new SqlSpentLinkStore(transaction);
     this.slackSignInStore = new SqlSlackSignInStore(transaction);
+    this.clientAppStore = new SqlClientAppStore(transaction);
     this.runtimeTokenStore = new PostgresRuntimeTokenStore(pool);
     this.runtimePolicyStore = new PostgresRuntimePolicyStore(pool);
     this.runLogStore = new PostgresRunLogStore(pool, options.runLimit ?? DEFAULT_RUN_LIMIT);
@@ -167,6 +170,8 @@ export class PostgresRuntimeDatabase implements RuntimeDatabase {
         delete from provider_preferences;
         delete from slack_people;
         delete from slack_sign_ins;
+        delete from client_apps;
+        delete from app_approvals;
         delete from owner_keys;
       `);
     });

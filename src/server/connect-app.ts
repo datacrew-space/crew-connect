@@ -28,6 +28,7 @@ import { TriggerMaintenance } from "../triggers/maintenance.ts";
 import { TriggerRunner } from "../triggers/trigger-runner.ts";
 import { ActionRunner } from "./actions/action-runner.ts";
 import { normalizeOAuthResultOrigins } from "./api/oauth-completion-page.ts";
+import { ClientAppService } from "./client-apps/client-app-service.ts";
 import { ConnectServer } from "./connect-server.ts";
 import { RuntimeTokenService } from "./storage/runtime-token-service.ts";
 
@@ -107,7 +108,10 @@ export async function createConnectApp(options: ConnectAppOptions): Promise<Conn
     );
   }
   const runtimeTokens = new RuntimeTokenService(options.runtimeDatabase.runtimeTokenStore, options.logger);
-  const hasStoredRuntimeTokens = async (): Promise<boolean> => (await runtimeTokens.listTokens()).length > 0;
+  // A registered app counts too: once there is one, the runtime API stops answering anonymous callers.
+  const hasStoredRuntimeTokens = async (): Promise<boolean> =>
+    (await runtimeTokens.listTokens()).length > 0 ||
+    (await options.runtimeDatabase.clientAppStore.listApps()).length > 0;
   const allowedCustomOAuth = new Set(options.allowedCustomOAuth);
   const isCustomClientConfigAllowed = (service: string): boolean =>
     allowedCustomOAuth.has("*") || allowedCustomOAuth.has(service);
@@ -139,6 +143,13 @@ export async function createConnectApp(options: ConnectAppOptions): Promise<Conn
     marketplace: servedMarketplace,
   });
 
+  const clientApps = new ClientAppService({
+    store: options.runtimeDatabase.clientAppStore,
+    connections,
+    catalog: options.catalog,
+    adminTokenConfigured: Boolean(options.adminToken?.trim()),
+    logger: options.logger,
+  });
   const triggers = new TriggerRunner({
     network,
     oauthClientConfigs,
@@ -167,10 +178,13 @@ export async function createConnectApp(options: ConnectAppOptions): Promise<Conn
     secretCodec: options.secretCodec,
     isCustomClientConfigAllowed,
     saasOAuth: disabledGroups ? saasOAuth : undefined,
+    approveLinked: (owner, connectionId, authorizationId, approval) =>
+      clientApps.approveLinked(owner, connectionId, authorizationId, approval),
   });
   const privateLinks = new PrivateLinkService({
     catalog: options.catalog,
     oauthFlow,
+    clientApps,
     people: options.runtimeDatabase.slackPersonStore,
     spentLinks: options.runtimeDatabase.spentLinkStore,
     slackSignIns: options.runtimeDatabase.slackSignInStore,
@@ -201,6 +215,7 @@ export async function createConnectApp(options: ConnectAppOptions): Promise<Conn
       oauthClientConfigs,
       oauthFlow,
       privateLinks,
+      clientApps,
       actions,
       triggers,
       triggerMaintenance,
@@ -218,6 +233,7 @@ export async function createConnectApp(options: ConnectAppOptions): Promise<Conn
         requireRuntimeAuth: options.requireRuntimeAuth,
         hasRuntimeTokens: hasStoredRuntimeTokens,
         resolveRuntimeToken: (token) => runtimeTokens.resolveToken(token),
+        resolveAppKey: (key) => clientApps.authenticate(key),
         verifyRuntimeJwt: options.verifyRuntimeJwt,
       },
       actionPolicy: options.actionPolicy,

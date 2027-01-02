@@ -8,6 +8,7 @@ import type { RuntimeRow } from "./runtime-sql.ts";
 
 import { HttpRequestError } from "../api/http-utils.ts";
 import { secretRecords } from "../secrets/secret-records.ts";
+import { endApprovals, endOrphanedApprovals } from "./client-app-store.ts";
 import { initializeRetirement, lockRetirement, retirementMatches } from "./connection-retirement.ts";
 import { queueSaasConnections, readSaasConnection } from "./saas-project-store.ts";
 
@@ -99,6 +100,7 @@ export class SqlConnectionStore implements IConnectionStore {
       retirementGeneration === undefined
         ? { sql: "1 = 1", values: [] }
         : retirementMatches(owner, service, connectionName, retirementGeneration);
+    const nextRevision = crypto.randomUUID();
     const value = await this.vault.sealFor(
       owner,
       secretRecords.connection(service, connectionName),
@@ -129,7 +131,7 @@ export class SqlConnectionStore implements IConnectionStore {
         values: [
           owner,
           crypto.randomUUID(),
-          crypto.randomUUID(),
+          nextRevision,
           service,
           connectionName,
           value,
@@ -140,6 +142,7 @@ export class SqlConnectionStore implements IConnectionStore {
           ...fence.values,
         ],
       },
+      endApprovals(owner, nextRevision, credential),
     ]);
     if (!accepted) return undefined;
     if (!row)
@@ -157,6 +160,7 @@ export class SqlConnectionStore implements IConnectionStore {
       secretRecords.connection(input.service, input.connectionName),
       JSON.stringify(input.credential),
     );
+    const nextRevision = crypto.randomUUID();
     const [, [row]] = await this.transaction([
       { sql: "update connections set revision = revision where id = ?", values: [input.id] },
       {
@@ -165,7 +169,7 @@ export class SqlConnectionStore implements IConnectionStore {
         and (? = 1 or not exists (select 1 from trigger_subscriptions where connection_id = connections.id and mode <> 'resource-set' and status in ('active', 'deleting'))
         or (provider_account_id is not null and provider_account_id = ?)) returning id`,
         values: [
-          crypto.randomUUID(),
+          nextRevision,
           value,
           new Date().toISOString(),
           input.credential.authType !== "no_auth" && input.credential.metadata.providerAccountVerified === true
@@ -182,6 +186,8 @@ export class SqlConnectionStore implements IConnectionStore {
             : null,
         ],
       },
+      // A token refresh keeps the account, so it ends nothing.
+      ...(refresh ? [] : [endApprovals(input.owner, nextRevision, input.credential)]),
     ]);
     return row !== undefined;
   }
@@ -211,6 +217,7 @@ export class SqlConnectionStore implements IConnectionStore {
           where kind = 'local' and ${match} and phase in ('pending', 'processing') and ${retired}`,
         values: [Date.now(), ...key, ...key],
       },
+      endOrphanedApprovals(owner),
       { sql: `select id from connections where ${match}`, values: key },
     ]);
     if (results.at(-1)![0])

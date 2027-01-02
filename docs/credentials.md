@@ -375,6 +375,77 @@ Without them the endpoint and the page answer 503 or name what is wrong. Request
 runtime, such as a reverse proxy's, can record the link and the codes Slack and the provider send back; keep
 query strings out of them.
 
+## App Approvals
+
+An administrator can register more than one app and give each its own key. An app can use a person's
+connection only after that person (or, through a link an administrator made for them, the account they
+link) approved that app for that connection and those actions. Registering apps requires an admin token.
+
+```bash
+curl -s -X POST http://localhost:3000/api/client-apps \
+  -H "authorization: Bearer $OOMOL_CONNECT_ADMIN_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"name":"Report bot"}'
+```
+
+The answer holds the app's `id` and its `key` (`oca_...`). The key is shown this once and only its hash is
+stored. Removing the app (`DELETE /api/client-apps/{id}`) ends the key and its approvals. There is no key
+rotation: remove the app and register it again, and its users approve it again.
+
+### What an app key reaches
+
+Two routes, and it is refused with `403` on every other route that is not public, including the proxy,
+triggers, MCP, file downloads and everything under `/api`:
+
+- `POST /v1/actions/{actionId}`, naming the person's connection owner in `x-oo-connector-owner`. The
+  connection is picked as for any other caller (`x-oo-connector-alias`, `x-oo-connector-app-id`).
+- `POST /v1/approval-links`, to ask a person to approve the app.
+
+Without an approval for that owner, connection and action the answer is `403 app_approval_required`. It is
+the same whether the person, the connection or the approval is missing. Only connections this runtime holds
+the credential of can be approved: providers that need no credential, SaaS and Marketplace connections are
+refused to apps. The deployment's Action policy still applies.
+
+### How a person approves an app
+
+- The app asks for a link for one Slack person, one connection and a list of actions. The page is a
+  [private link](#private-account-links): it opens only for that person after Sign in with Slack, works once
+  and expires after 15 minutes. It names the app, the connected account and the exact actions.
+- Or an administrator adds `appId` and `actions` to `POST /api/oauth/private-links`. Linking the account
+  then approves that app and no other.
+
+```bash
+curl -s -X POST http://localhost:3000/v1/approval-links \
+  -H "authorization: Bearer $APP_KEY" \
+  -H 'content-type: application/json' \
+  -d '{"workspaceId":"T0123ABCD","userId":"U0123ABCD","service":"github",
+       "connectionName":"default","actions":["github.get_current_user"]}'
+```
+
+The app is always the one whose key asks; a body that names an `appId` is refused. The answer holds `url`,
+`ownerId` and `expiresAt`, and is the same whether or not that person has such a connection.
+
+An approval names exact action ids, at most 50. Approving again replaces it. It belongs to the provider
+account the person saw: reconnecting the connection to another account ends it. Where the provider gives no
+verified account id, any reconnect ends it.
+
+### Scheduled jobs
+
+An app marks a scheduled job's request with `x-oo-connector-scheduled: true` (any value but `false`
+counts). Such a request is refused unless the person ticked the scheduled-jobs box when approving. The box
+starts unticked. This runtime cannot tell a scheduled request that is not marked from any other, so the
+switch protects people only with apps that mark their jobs.
+
+### Withdrawing
+
+A person sees and withdraws their approvals on a private page, which an administrator makes a link to with
+`POST /api/oauth/approval-pages` (`workspaceId`, `userId`). An administrator lists all approvals with
+`GET /api/app-approvals` and withdraws any with `DELETE /api/app-approvals/{id}`. Withdrawal applies to the
+next request, including one that repeats an idempotency key with a saved answer. A provider request already
+sent is not undone.
+
+Run records name the app that made each run.
+
 ## Selecting A Connection For Execution
 
 The default connection is used when no alias is provided:

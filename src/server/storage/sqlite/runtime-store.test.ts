@@ -74,6 +74,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       "0020_private_links.sql",
       "0021_slack_sign_ins.sql",
       "0022_owner_keys.sql",
+      "0023_client_apps.sql",
     ];
     expect(entries.filter((entry) => entry.message === "sqlite migration started")).toEqual(
       migrations.map((migration) => ({ fields: { migration }, message: "sqlite migration started" })),
@@ -582,6 +583,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       "0020_private_links.sql",
       "0021_slack_sign_ins.sql",
       "0022_owner_keys.sql",
+      "0023_client_apps.sql",
     ]) {
       raw.exec(readFileSync(new URL(`../../../../migrations/${migration}`, import.meta.url), "utf8"));
     }

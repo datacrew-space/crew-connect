@@ -25,6 +25,8 @@ export interface RunLog {
   connectionId?: string;
   connectionProfile?: CredentialProfile;
   runtimeTokenId?: string;
+  /** The app whose key made the run. */
+  app?: { id: string; name: string };
   policy?: ActionPolicyDecision;
   inputSummary?: unknown;
   outputSummary?: unknown;
