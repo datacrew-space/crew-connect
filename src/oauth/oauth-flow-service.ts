@@ -28,6 +28,7 @@ import {
   withProviderHttpDispatchResult,
 } from "../providers/provider-runtime.ts";
 import { browserBindingHash } from "../server/storage/connection-request-store.ts";
+import { grantedGoogleScopes, isGoogleOAuth, knowsGoogleBinding, unknownGoogleBinding } from "./google-reconnect.ts";
 import { requestAuthorizationCodeToken } from "./oauth-token.ts";
 
 /**
@@ -75,6 +76,15 @@ export interface PreparedLinkAuthorization {
 }
 
 const linkStatePrefix = "link-";
+/** Failures of a finished consent that the caller is told apart. */
+const callbackErrorCodes = new Set([
+  "app_not_found",
+  "request_key_conflict",
+  "scope_missing",
+  "account_mismatch",
+  "account_unknown",
+  "refresh_token_missing",
+]);
 
 /** True for the state of a sign-in that a private link started. */
 export function isLinkState(state: string): boolean {
@@ -225,6 +235,19 @@ export class OAuthFlowService {
     };
   }
 
+  /**
+   * The scopes a link asks for. Adding to a Google connection asks for what it was already granted as well, so the
+   * person sees every scope and none is lost. Only this connection's scopes are added.
+   */
+  async linkScopes(input: Omit<LinkAuthorizationInput, "redirectUri">): Promise<string[]> {
+    const auth = this.clientConfigs.getOAuthDefinition(input.service);
+    if (!isGoogleOAuth(auth)) return input.scopes;
+    const existing = await this.connections.findStoredConnection(input.owner, input.service, input.connectionName);
+    if (!existing || existing.source === "saas" || existing.credential.authType !== "oauth2") return input.scopes;
+    const kept = grantedGoogleScopes(auth, existing.credential).filter((scope) => !input.scopes.includes(scope));
+    return [...input.scopes, ...kept];
+  }
+
   /** Check everything a link sign-in needs and build it, without saving anything. */
   async prepareLinkAuthorization(input: LinkAuthorizationInput): Promise<PreparedLinkAuthorization> {
     const { service, scopes } = input;
@@ -259,6 +282,13 @@ export class OAuthFlowService {
     const existing = await this.connections.findStoredConnection(input.owner, service, input.connectionName);
     if (existing && (existing.source === "saas" || existing.credential.authType !== "oauth2"))
       throw new OAuthFlowError("unsupported_auth_type", "The connection with this name does not use OAuth.");
+    // Refused before the person is sent to Google for a consent that could not be stored.
+    if (
+      isGoogleOAuth(auth) &&
+      existing?.credential.authType === "oauth2" &&
+      !knowsGoogleBinding(service, existing.credential)
+    )
+      throw unknownGoogleBinding(service);
     const { pending, authorizationUrl } = await this.prepareAuthorization(
       {
         owner: input.owner,
@@ -487,10 +517,11 @@ export class OAuthFlowService {
       };
 
       if (request) {
-        const credential = await this.connections.prepareOAuthCredential(
+        const credential = await this.connections.replacingOAuthCredential(
+          request.owner,
           pending.service,
-          oauthCredential,
-          input.signal,
+          request.connectionName,
+          await this.connections.prepareOAuthCredential(pending.service, oauthCredential, input.signal),
         );
         const granted = new Set(credential.profile.grantedScopes);
         const missing = auth.authorizationOptions?.filter((option) => option.required && !granted.has(option.id)) ?? [];
@@ -541,8 +572,7 @@ export class OAuthFlowService {
       }
       if (request) {
         const code =
-          error instanceof OAuthFlowError &&
-          ["app_not_found", "request_key_conflict", "scope_missing"].includes(error.code)
+          (error instanceof OAuthFlowError || error instanceof ConnectionError) && callbackErrorCodes.has(error.code)
             ? error.code
             : "provider_error";
         const message = "OAuth connection failed.";

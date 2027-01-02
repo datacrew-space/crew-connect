@@ -1,3 +1,6 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
+import { googleIdentityScopes } from "../googleads/scopes.ts";
+
 export const gmailReadonlyScope = "https://www.googleapis.com/auth/gmail.readonly";
 export const gmailModifyScope = "https://www.googleapis.com/auth/gmail.modify";
 export const gmailComposeScope = "https://www.googleapis.com/auth/gmail.compose";
@@ -53,5 +56,8 @@ export const gmailAuthorizableScopes: string[] = [
   gmailSettingsBasicScope,
 ];
 
-/** Narrow compose and send grants, available only through requestedScopes. */
-export const gmailOptionalScopes: string[] = [gmailComposeScope, gmailSendScope];
+/**
+ * Narrow compose and send grants, available only through requestedScopes. The identity scopes let a grant with no
+ * mailbox access still say whose it is.
+ */
+export const gmailOptionalScopes: string[] = [gmailComposeScope, gmailSendScope, ...googleIdentityScopes];

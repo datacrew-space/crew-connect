@@ -153,6 +153,7 @@ This project is a fork of oomol-lab/open-connector v1.9.4. These upstream files 
 - `src/core/guarded-fetch.ts`
 - `src/core/types.ts`
 - `src/providers/gmail/actions.ts`
+- `src/providers/gmail/scopes.ts`
 - `src/providers/google-revocation.test.ts`
 - `src/providers/googlecalendar/actions.ts`
 - `src/providers/googlecalendar/scopes.ts`

@@ -27,6 +27,7 @@ import {
   googleServiceAccountValidator,
   resolveGoogleAccessToken,
 } from "../googledrive/runtime-auth.ts";
+import { googleJsonRequest } from "../googledrive/runtime-request.ts";
 import { defineProviderExecutors } from "../provider-executors.ts";
 import { defineProviderProxy } from "../provider-proxy.ts";
 import {
@@ -320,6 +321,22 @@ const profileReadingScopes = [
   "https://mail.google.com/",
 ];
 
+/** The address from the identity scopes, which a grant without mailbox access may carry. */
+async function readGrantedEmail(
+  accessToken: string,
+  recordedScope: unknown,
+  fetcher: typeof fetch,
+): Promise<string | undefined> {
+  const granted = optionalString(recordedScope)?.split(/\s+/) ?? [];
+  if (!granted.some((scope) => scope === "email" || scope === "https://www.googleapis.com/auth/userinfo.email"))
+    return undefined;
+  const account = await googleJsonRequest<{ email?: string }>("https://www.googleapis.com/oauth2/v3/userinfo", {
+    accessToken,
+    fetcher,
+  });
+  return account.email;
+}
+
 export const credentialValidators: CredentialValidators = {
   async oauth2(input, { fetcher }) {
     // A send-only grant cannot read the mailbox profile, so the account's address is unknown.
@@ -328,7 +345,10 @@ export const credentialValidators: CredentialValidators = {
       input.metadata.scope,
       profileReadingScopes,
     );
-    if (!profile) return { profile: { displayName: "Gmail (address unknown)" } };
+    if (!profile) {
+      const email = await readGrantedEmail(input.accessToken, input.metadata.scope, fetcher);
+      return { profile: email ? { accountId: email, displayName: email } : { displayName: "Gmail (address unknown)" } };
+    }
     return {
       profile: {
         accountId: profile.emailAddress,

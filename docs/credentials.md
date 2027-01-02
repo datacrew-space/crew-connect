@@ -427,7 +427,8 @@ The app is always the one whose key asks; a body that names an `appId` is refuse
 
 An approval names exact action ids, at most 50. Approving again replaces it. It belongs to the provider
 account the person saw: reconnecting the connection to another account ends it. Where the provider gives no
-verified account id, any reconnect ends it.
+verified account id, any reconnect ends it. A Google connection refuses a reconnect to another account or YouTube
+channel instead; see [Adding scopes later](google-oauth.md#adding-scopes-later).
 
 ### Scheduled jobs
 
