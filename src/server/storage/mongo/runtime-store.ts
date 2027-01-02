@@ -8,6 +8,7 @@ import type { IOAuthStateStore } from "../../../oauth/oauth-flow-service.ts";
 import type { OwnerId } from "../../../owner.ts";
 import type { TriggerStore } from "../../../triggers/store.ts";
 import type { ISecretCodec } from "../../secrets/secret-codec-core.ts";
+import type { SecretRecord } from "../../secrets/secret-records.ts";
 import type { IConnectionRequestStore } from "../connection-request-store.ts";
 import type {
   CompleteIdempotencyInput,
@@ -29,6 +30,8 @@ import type { ClientSession, Collection, Document, Filter } from "mongodb";
 import { MongoError } from "mongodb";
 import { parseRuntimeActionHttpResult } from "../../api/runtime-api.ts";
 import { PlainTextSecretCodec } from "../../secrets/secret-codec-core.ts";
+import { secretContext, secretRecords } from "../../secrets/secret-records.ts";
+import { MemoryOwnerKeyStore, SecretVault } from "../../secrets/secret-vault.ts";
 import { parseJson, readRunLogRow, readRuntimePolicyRow, readRuntimeTokenRow } from "../runtime-sql.ts";
 import { decodeRunLogCursor, DEFAULT_RUN_LIMIT, encodeRunLogCursor } from "../runtime-store.ts";
 import { isDuplicateKey, MongoSession, text } from "./client.ts";
@@ -36,6 +39,7 @@ import { createMongoConnectionRequestStore } from "./connection-request-store.ts
 import { MongoConnectionStore } from "./connection-store.ts";
 import { refusingStore } from "./disabled-stores.ts";
 import { MongoOAuthStateStore } from "./oauth-state-store.ts";
+import { MongoOwnerKeyStore } from "./owner-key-store.ts";
 import { MongoSlackPersonStore, MongoSlackSignInStore, MongoSpentLinkStore } from "./private-link-stores.ts";
 
 export interface MongoRuntimeDatabaseOptions extends MongoTimeouts {
@@ -68,9 +72,10 @@ export class MongoRuntimeDatabase implements RuntimeDatabase {
     const codec = options.secretCodec ?? new PlainTextSecretCodec();
     this.mongo = mongo;
     this.secretCodec = codec;
-    this.connectionStore = new MongoConnectionStore(mongo, codec);
-    this.connectionRequestStore = createMongoConnectionRequestStore(mongo, codec);
-    this.oauthStateStore = new MongoOAuthStateStore(mongo, codec);
+    const vault = new SecretVault(codec, new MongoOwnerKeyStore(mongo));
+    this.connectionStore = new MongoConnectionStore(mongo, vault);
+    this.connectionRequestStore = createMongoConnectionRequestStore(mongo, vault);
+    this.oauthStateStore = new MongoOAuthStateStore(mongo, vault);
     this.slackPersonStore = new MongoSlackPersonStore(mongo);
     this.spentLinkStore = new MongoSpentLinkStore(mongo);
     this.slackSignInStore = new MongoSlackSignInStore(mongo);
@@ -78,7 +83,7 @@ export class MongoRuntimeDatabase implements RuntimeDatabase {
     this.runtimeTokenStore = new MongoRuntimeTokenStore(mongo.collections.tokens);
     this.runtimePolicyStore = new MongoRuntimePolicyStore(mongo);
     this.runLogStore = new MongoRunLogStore(mongo.collections.runs, options.runLimit ?? DEFAULT_RUN_LIMIT);
-    this.idempotencyStore = new MongoIdempotencyStore(mongo.collections.idempotency, codec);
+    this.idempotencyStore = new MongoIdempotencyStore(mongo.collections.idempotency, vault);
   }
 
   static async open(url: string, options: MongoRuntimeDatabaseOptions = {}): Promise<MongoRuntimeDatabase> {
@@ -109,6 +114,7 @@ export class MongoRuntimeDatabase implements RuntimeDatabase {
       c.idempotency,
       c.slackPeople,
       c.slackSignIns,
+      c.ownerKeys,
     ] as unknown as Collection<Document>[];
     const generation = crypto.randomUUID();
     await this.mongo.transaction(async (session) => {
@@ -118,34 +124,116 @@ export class MongoRuntimeDatabase implements RuntimeDatabase {
   }
 
   /**
-   * Re-encrypt every stored secret in one transaction: all move to the new key or none do. Stop other servers
-   * first, since a running one keeps writing with the old key.
+   * Move stored secrets to another service key in one transaction: all move or none do. Between two keys only the
+   * owners' keys and the service's own secrets are re-encrypted, and what owners stored stays as it is. Turning
+   * encryption on or off rewrites everything. Stop other servers first, since a running one keeps the old key.
    */
   async rotateSecretCodec(nextSecretCodec: ISecretCodec): Promise<void> {
     const c = this.mongo.collections;
     await this.mongo.transaction(async (session) => {
-      await this.reencrypt(c.connections, "value", nextSecretCodec, session);
-      await this.reencrypt(c.clientConfigs, "value", nextSecretCodec, session);
-      await this.reencrypt(c.states, "value", nextSecretCodec, session);
-      await this.reencrypt(c.requests, "value", nextSecretCodec, session);
-      await this.reencrypt(c.idempotency, "response_value", nextSecretCodec, session);
+      const keys = await c.ownerKeys.find({}, { session }).toArray();
+      if (this.secretCodec.encrypted && nextSecretCodec.encrypted) {
+        for (const row of keys) {
+          const context = secretContext(secretRecords.ownerKey(row._id));
+          const wrapped = await this.recode(row.wrapped_key, context, nextSecretCodec);
+          await c.ownerKeys.updateOne({ _id: row._id }, { $set: { wrapped_key: wrapped } }, { session });
+        }
+      } else {
+        const oldKeys = new MemoryOwnerKeyStore(keys.map((row) => [row._id, row.wrapped_key]));
+        const newKeys = new MemoryOwnerKeyStore();
+        const next = new SecretVault(nextSecretCodec, newKeys);
+        await this.rewriteOwned(new SecretVault(this.secretCodec, oldKeys), next, session);
+        await c.ownerKeys.deleteMany({}, { session });
+        for (const [owner, wrapped] of newKeys.keys) {
+          await c.ownerKeys.insertOne(
+            { _id: owner, wrapped_key: wrapped, created_at: new Date().toISOString() },
+            { session },
+          );
+        }
+      }
+      for (const row of await c.clientConfigs.find({}, { session }).toArray()) {
+        const context = secretContext(secretRecords.oauthClientConfig(row._id));
+        const value = await this.recode(row.value, context, nextSecretCodec);
+        await c.clientConfigs.updateOne({ _id: row._id }, { $set: { value } }, { session });
+      }
       // Voided like the links they carry, which the new key no longer verifies.
       await c.slackSignIns.deleteMany({}, { session });
     });
   }
 
-  private async reencrypt<T extends Document>(
-    collection: Collection<T>,
-    field: string,
-    next: ISecretCodec,
-    session: ClientSession,
-  ): Promise<void> {
-    const documents = collection as unknown as Collection<Document>;
-    const rows = await documents.find({ [field]: { $type: "string" } }, { session }).toArray();
-    for (const row of rows) {
-      const value = await next.encode(await this.secretCodec.decode(row[field] as string));
-      await documents.updateOne({ _id: row._id }, { $set: { [field]: value } }, { session });
+  /** Give one owner a new key. False when the owner has none. Stop other servers first. */
+  async rotateOwnerKey(owner: OwnerId): Promise<boolean> {
+    if (!this.secretCodec.encrypted) {
+      throw new Error("Replacing an owner's key requires OOMOL_CONNECT_ENCRYPTION_KEY.");
     }
+    const { ownerKeys } = this.mongo.collections;
+    return this.mongo.transaction(async (session) => {
+      const key = await ownerKeys.findOne({ _id: text(owner) }, { session });
+      if (!key) return false;
+      const oldKeys = new MemoryOwnerKeyStore([[owner, key.wrapped_key]]);
+      const newKeys = new MemoryOwnerKeyStore();
+      const next = new SecretVault(this.secretCodec, newKeys);
+      await this.rewriteOwned(new SecretVault(this.secretCodec, oldKeys), next, session, owner);
+      const wrapped = newKeys.keys.get(owner);
+      if (wrapped) await ownerKeys.updateOne({ _id: key._id }, { $set: { wrapped_key: wrapped } }, { session });
+      // An owner who stored nothing any more still gets a new key, made by the next write.
+      else await ownerKeys.deleteOne({ _id: key._id }, { session });
+      return true;
+    });
+  }
+
+  /**
+   * Remove an owner's key, what it sealed and their runtime tokens. Run records are kept. Retirement rows stay with
+   * a new generation, so a sign-in still in flight cannot publish.
+   */
+  async deleteOwner(owner: OwnerId): Promise<void> {
+    const c = this.mongo.collections;
+    const match = { owner: text(owner) };
+    const generation = crypto.randomUUID();
+    await this.mongo.transaction(async (session) => {
+      await c.retirements.updateMany(match, { $set: { generation } }, { session });
+      await c.connections.deleteMany(match, { session });
+      await c.states.deleteMany(match, { session });
+      await c.requests.deleteMany(match, { session });
+      await c.idempotency.deleteMany(match, { session });
+      await c.tokens.deleteMany(match, { session });
+      await c.ownerKeys.deleteOne({ _id: text(owner) }, { session });
+    });
+  }
+
+  private async recode(stored: string, context: string, next: ISecretCodec): Promise<string> {
+    return next.encode(await this.secretCodec.decode(stored, context), context);
+  }
+
+  /** Every value sealed with an owner's key, of one owner or of all. */
+  private async rewriteOwned(
+    current: SecretVault,
+    next: SecretVault,
+    session: ClientSession,
+    only?: OwnerId,
+  ): Promise<void> {
+    const c = this.mongo.collections;
+    const match = only === undefined ? {} : { owner: text(only) };
+    const rewrite = async <T extends Document>(
+      collection: Collection<T>,
+      field: string,
+      record: (row: Document) => SecretRecord,
+    ): Promise<void> => {
+      const documents = collection as unknown as Collection<Document>;
+      const filled = { ...match, [field]: { $type: "string" } };
+      for (const row of await documents.find(filled, { session }).toArray()) {
+        const owner = row.owner as OwnerId;
+        const plaintext = await current.openFor(owner, record(row), row[field] as string);
+        const value = await next.sealFor(owner, record(row), plaintext);
+        await documents.updateOne({ _id: row._id }, { $set: { [field]: value } }, { session });
+      }
+    };
+    await rewrite(c.connections, "value", (row) =>
+      secretRecords.connection(row.service as string, row.connection_name as string),
+    );
+    await rewrite(c.requests, "value", (row) => secretRecords.requestValue(String(row._id)));
+    await rewrite(c.states, "value", (row) => secretRecords.oauthState(String(row._id)));
+    await rewrite(c.idempotency, "response_value", (row) => secretRecords.idempotency(row.key_hash as string));
   }
 }
 
@@ -160,11 +248,14 @@ class MongoOAuthClientConfigStore implements IOAuthClientConfigStore {
 
   async get(service: string): Promise<OAuthClientConfig | undefined> {
     const row = await this.mongo.collections.clientConfigs.findOne({ _id: text(service) });
-    return row ? parseJson<OAuthClientConfig>(await this.secretCodec.decode(row.value)) : undefined;
+    if (!row) return undefined;
+    const context = secretContext(secretRecords.oauthClientConfig(service));
+    return parseJson<OAuthClientConfig>(await this.secretCodec.decode(row.value, context));
   }
 
   async set(config: OAuthClientConfig): Promise<void> {
-    const value = await this.secretCodec.encode(JSON.stringify(config));
+    const context = secretContext(secretRecords.oauthClientConfig(config.service));
+    const value = await this.secretCodec.encode(JSON.stringify(config), context);
     await this.mongo.collections.clientConfigs.updateOne(
       { _id: text(config.service) },
       { $set: { value, updated_at: new Date().toISOString() } },
@@ -178,7 +269,12 @@ class MongoOAuthClientConfigStore implements IOAuthClientConfigStore {
 
   async list(): Promise<OAuthClientConfig[]> {
     const rows = await this.mongo.collections.clientConfigs.find().sort({ _id: 1 }).toArray();
-    return Promise.all(rows.map(async (row) => parseJson<OAuthClientConfig>(await this.secretCodec.decode(row.value))));
+    return Promise.all(
+      rows.map(async (row) => {
+        const context = secretContext(secretRecords.oauthClientConfig(row._id));
+        return parseJson<OAuthClientConfig>(await this.secretCodec.decode(row.value, context));
+      }),
+    );
   }
 }
 
@@ -271,11 +367,11 @@ const claimAttempts = 5;
 
 class MongoIdempotencyStore implements IIdempotencyStore {
   private readonly records: Collection<IdempotencyDocument>;
-  private readonly secretCodec: ISecretCodec;
+  private readonly vault: SecretVault;
 
-  constructor(records: Collection<IdempotencyDocument>, secretCodec: ISecretCodec) {
+  constructor(records: Collection<IdempotencyDocument>, vault: SecretVault) {
     this.records = records;
-    this.secretCodec = secretCodec;
+    this.vault = vault;
   }
 
   /** The unique index picks the one winner. A transaction cannot, because a duplicate key aborts it. */
@@ -302,16 +398,16 @@ class MongoIdempotencyStore implements IIdempotencyStore {
       if (!existing) continue;
       if (existing.request_hash !== input.requestHash) return { kind: "conflict" };
       if (existing.state === "in_progress" || existing.response_value === null) return { kind: "in_progress" };
-      return {
-        kind: "completed",
-        response: parseRuntimeActionHttpResult(parseJson(await this.secretCodec.decode(existing.response_value))),
-      };
+      const record = secretRecords.idempotency(input.keyHash);
+      const response = await this.vault.openFor(input.owner, record, existing.response_value);
+      return { kind: "completed", response: parseRuntimeActionHttpResult(parseJson(response)) };
     }
     throw new Error("The idempotency key changed too often to be claimed.");
   }
 
   async complete(input: CompleteIdempotencyInput): Promise<boolean> {
-    const value = await this.secretCodec.encode(JSON.stringify(input.response));
+    const record = secretRecords.idempotency(input.keyHash);
+    const value = await this.vault.sealFor(input.owner, record, JSON.stringify(input.response));
     const result = await this.records.updateOne(
       {
         owner: text(input.owner),

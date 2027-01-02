@@ -51,8 +51,46 @@ is never stored; the database contains its hash and a request fingerprint. Claim
 state, timestamps, and expiry are also stored as unencrypted metadata. The encryption key is not
 stored by OpenConnector; if it is lost, encrypted records cannot be recovered.
 
+### A key for each owner
+
+`OOMOL_CONNECT_ENCRYPTION_KEY` is the master key. Each owner also gets a random data key the first time
+something is stored for them, and the database holds it only encrypted with the master key. What belongs
+to an owner is encrypted with that owner's key: credentials, pending sign-ins, saved Action responses and
+trigger subscriptions. Secrets that belong to no person stay under the master key: OAuth client settings,
+the SaaS project and Marketplace API keys, and private links. Every encrypted value is tied to its record,
+and an owner's values also to the owner, so a value copied or moved elsewhere in the database does not
+open. None of this protects against someone who holds both the database and the master key. Run records
+and runtime token hashes are not encrypted.
+
+Stop all runtime instances, then replace one owner's key and re-encrypt what that owner stored:
+
+```bash
+npm run runtime:data -- rotate-owner-key --owner <owner id>
+```
+
+Stop all runtime instances too before deleting an owner, since a write still in flight would make the
+owner a new key. This deletes an owner's key, connections, pending sign-ins, saved responses, trigger subscriptions and runtime
+tokens:
+
+```bash
+npm run runtime:data -- delete-owner --owner <owner id> --yes
+```
+
+Run records and the link between a Slack identity and the owner are kept. Subscriptions registered with a
+provider are not removed there, so remove the owner's triggers first. SaaS accounts are queued for the
+usual cleanup. A backup taken earlier still holds the owner's wrapped key and values, so **those copies stay
+readable to whoever has the master key until the backups are gone**.
+
+### Upgrading from values encrypted without an owner
+
+Values written by an earlier version (`enc:v1:` and `enc:worker:v1:`) name no owner or record and are
+refused with an error that says so. There is no conversion: remove the stored data with
+`npm run runtime:data -- reset --yes` and connect the accounts again.
+
 The server refuses to start without `OOMOL_CONNECT_ENCRYPTION_KEY`. Records written without a key by an
-earlier installation are plaintext. Action responses may contain sensitive provider data, so treat
+earlier installation are plaintext, and are refused once a key is set. Convert them with
+`npm run runtime:data -- rotate-key`, with `OOMOL_CONNECT_ENCRYPTION_KEY` unset and
+`OOMOL_CONNECT_NEW_ENCRYPTION_KEY` set to the key. Action responses may contain sensitive provider data, so treat
 `connect.sqlite`, PostgreSQL, MongoDB, or D1 as a sensitive data store even after a response is no longer eligible
 for replay.
 
@@ -427,8 +465,10 @@ npm run runtime:data -- rotate-key --plain
 ```
 
 For PostgreSQL, set `OOMOL_CONNECT_DATABASE_URL` on the reset or rotate command. The schema must
-already be initialized with `npm run runtime:migrate`. Key rotation re-encodes stored credentials,
-OAuth client configuration, pending OAuth state, and completed idempotent Action response payloads.
+already be initialized with `npm run runtime:migrate`. Changing the master key re-encrypts the owners'
+keys and the secrets that belong to no person, and leaves what owners stored as it is. Turning encryption
+on or off rewrites every stored secret. Private links not yet used are voided. If a value cannot be
+opened, nothing changes.
 Idempotency key hashes, request fingerprints, claim state, and timestamps remain unencrypted
 metadata. Pause all Node runtime instances before resetting data or rotating a PostgreSQL or MongoDB
 encryption key. For MongoDB, set `OOMOL_CONNECT_DATABASE_URL` in the same way; there is no schema to

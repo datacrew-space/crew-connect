@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { CatalogStore } from "../catalog-store.ts";
 import type { ExecutionResult } from "../core/types.ts";
 import type { ISecretCodec } from "../server/secrets/secret-codec-core.ts";
@@ -10,8 +11,11 @@ import {
   requestRemote,
 } from "../core/remote-http.ts";
 import { isAbortLikeError } from "../providers/provider-runtime.ts";
+import { secretContext, secretRecords } from "../server/secrets/secret-records.ts";
 import { defaultMarketplaceDiscoveryUrl } from "./default-marketplace.ts";
 const maximumDiscoveryBytes = 4 * 1024 * 1024;
+
+const apiKeyContext = secretContext(secretRecords.marketplaceConfig());
 
 export type MarketplacePricing = "free" | "metered";
 export type MarketplaceStatus = "disabled" | "available" | "unavailable" | "auth_error";
@@ -124,7 +128,7 @@ export class MarketplaceService {
     }
 
     try {
-      const apiKey = await this.options.secretCodec.decode(config.apiKeyEncrypted);
+      const apiKey = await this.options.secretCodec.decode(config.apiKeyEncrypted, apiKeyContext);
       await this.activate(config.discoveryUrl, apiKey);
       await this.ensureProviderPreferences();
     } catch (error) {
@@ -166,7 +170,8 @@ export class MarketplaceService {
       throw new MarketplaceError("invalid_input", "A new apiKey is required when changing the discovery URL.");
     }
     const apiKey =
-      input.apiKey?.trim() || (previous ? await this.options.secretCodec.decode(previous.apiKeyEncrypted) : "");
+      input.apiKey?.trim() ||
+      (previous ? await this.options.secretCodec.decode(previous.apiKeyEncrypted, apiKeyContext) : "");
     if (!apiKey) throw new MarketplaceError("invalid_input", "apiKey is required.");
     const now = new Date().toISOString();
     const enabled = input.enabled ?? true;
@@ -176,7 +181,7 @@ export class MarketplaceService {
 
     await this.options.store.setConfig({
       discoveryUrl,
-      apiKeyEncrypted: await this.options.secretCodec.encode(apiKey),
+      apiKeyEncrypted: await this.options.secretCodec.encode(apiKey, apiKeyContext),
       enabled,
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,

@@ -2,20 +2,21 @@
 import type { IConnectionStore, StoredConnection, StoredLocalConnection } from "../../../connection-store.ts";
 import type { ResolvedCredential } from "../../../core/types.ts";
 import type { OwnerId } from "../../../owner.ts";
-import type { ISecretCodec } from "../../secrets/secret-codec-core.ts";
+import type { SecretVault } from "../../secrets/secret-vault.ts";
 import type { ConnectionDocument, MongoSession } from "./client.ts";
 import type { ClientSession, WithId } from "mongodb";
 
+import { secretRecords } from "../../secrets/secret-records.ts";
 import { text } from "./client.ts";
 import { connectionKey, initializeRetirement, lockRetirement } from "./retirement.ts";
 
 export class MongoConnectionStore implements IConnectionStore {
   private readonly mongo: MongoSession;
-  private readonly codec: ISecretCodec;
+  private readonly vault: SecretVault;
 
-  constructor(mongo: MongoSession, codec: ISecretCodec) {
+  constructor(mongo: MongoSession, vault: SecretVault) {
     this.mongo = mongo;
-    this.codec = codec;
+    this.vault = vault;
   }
 
   async get(owner: OwnerId, service: string, connectionName: string): Promise<StoredConnection | undefined> {
@@ -41,7 +42,7 @@ export class MongoConnectionStore implements IConnectionStore {
     connectionName: string,
     credential: ResolvedCredential,
   ): Promise<StoredLocalConnection> {
-    const value = await this.codec.encode(JSON.stringify(credential));
+    const value = await this.seal(owner, service, connectionName, credential);
     return this.upsert(owner, service, connectionName, credential, value);
   }
 
@@ -53,7 +54,7 @@ export class MongoConnectionStore implements IConnectionStore {
     retirementGeneration: string,
   ): Promise<StoredLocalConnection | undefined> {
     const key = connectionKey(owner, service, connectionName);
-    const value = await this.codec.encode(JSON.stringify(credential));
+    const value = await this.seal(owner, service, connectionName, credential);
     return this.mongo.transaction(async (session) => {
       if (!(await lockRetirement(this.mongo, key, retirementGeneration, session))) return undefined;
       return this.upsert(owner, service, connectionName, credential, value, session);
@@ -62,7 +63,7 @@ export class MongoConnectionStore implements IConnectionStore {
 
   /** One atomic document update: the revision in the filter is what makes a losing refresh write nothing. */
   async updateCredential(input: StoredLocalConnection): Promise<boolean> {
-    const value = await this.codec.encode(JSON.stringify(input.credential));
+    const value = await this.seal(input.owner, input.service, input.connectionName, input.credential);
     const result = await this.mongo.collections.connections.updateOne(
       {
         _id: text(input.id),
@@ -108,6 +109,15 @@ export class MongoConnectionStore implements IConnectionStore {
     });
   }
 
+  private seal(
+    owner: OwnerId,
+    service: string,
+    connectionName: string,
+    credential: ResolvedCredential,
+  ): Promise<string> {
+    return this.vault.sealFor(owner, secretRecords.connection(service, connectionName), JSON.stringify(credential));
+  }
+
   private async upsert(
     owner: OwnerId,
     service: string,
@@ -140,7 +150,13 @@ export class MongoConnectionStore implements IConnectionStore {
       revision: row.revision,
       service: row.service,
       connectionName: row.connection_name,
-      credential: JSON.parse(await this.codec.decode(row.value)) as ResolvedCredential,
+      credential: JSON.parse(
+        await this.vault.openFor(
+          row.owner as OwnerId,
+          secretRecords.connection(row.service, row.connection_name),
+          row.value,
+        ),
+      ) as ResolvedCredential,
     };
   }
 }

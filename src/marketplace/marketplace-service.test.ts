@@ -1,3 +1,4 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ProviderDefinition } from "../core/types.ts";
 import type { ISecretCodec } from "../server/secrets/secret-codec-core.ts";
 import type { IMarketplaceStore, ProviderPreference, StoredMarketplaceConfig } from "./marketplace-service.ts";
@@ -287,7 +288,7 @@ describe("MarketplaceService", () => {
     const store = new MemoryMarketplaceStore();
     await store.setConfig({
       discoveryUrl: "https://marketplace.example/discovery",
-      apiKeyEncrypted: await reversibleCodec.encode("secret"),
+      apiKeyEncrypted: await reversibleCodec.encode("secret", "context"),
       enabled: true,
       createdAt: "2026-08-27T00:00:00.000Z",
       updatedAt: "2026-08-27T00:00:00.000Z",

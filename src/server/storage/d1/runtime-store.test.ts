@@ -6,8 +6,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { migratedOwnerId } from "../../../owner.ts";
 import { AesGcmSecretCodec } from "../../secrets/secret-codec.ts";
 import { connectionRequestStoreTests } from "../connection-request-store.cases.ts";
+import { ownerKeyTests } from "../owner-keys.cases.ts";
 import { ownerSeparationTests } from "../owner-separation.cases.ts";
 import { privateLinkStoreTests } from "../private-link-store.cases.ts";
+import { sqlRawRecords } from "../raw-records.cases.ts";
 import { expectLosingRefreshKeepsTheWinner, expectReconnectDuringRefreshToStand } from "../runtime-database.cases.ts";
 import { RuntimeTokenService } from "../runtime-token-service.ts";
 import { saasProjectStoreTests } from "../saas-project-store.cases.ts";
@@ -20,6 +22,23 @@ const githubProfile = {
   displayName: "octocat",
   grantedScopes: [],
 };
+
+describe("D1RuntimeDatabase owner keys", () => {
+  let d1: SqliteD1Database;
+  beforeEach(() => {
+    d1 = new SqliteD1Database();
+  });
+  ownerKeyTests(
+    async (options) => new D1RuntimeDatabase(d1, options),
+    sqlRawRecords(async (sql, values) => {
+      const { results } = await d1
+        .prepare(sql)
+        .bind(...values)
+        .all();
+      return results;
+    }),
+  );
+});
 
 describe("D1RuntimeDatabase", () => {
   it("stores connections and OAuth client configs through the secret codec", async () => {

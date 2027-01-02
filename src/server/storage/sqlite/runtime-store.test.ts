@@ -11,8 +11,10 @@ import { migratedOwnerId } from "../../../owner.ts";
 import { AesGcmSecretCodec } from "../../secrets/secret-codec.ts";
 import { connectionRequestStoreTests } from "../connection-request-store.cases.ts";
 import { createDirectoryMigrationSource, defaultMigrationSource } from "../migration-source.ts";
+import { ownerKeyTests } from "../owner-keys.cases.ts";
 import { ownerSeparationTests } from "../owner-separation.cases.ts";
 import { privateLinkResetTests, privateLinkStoreTests } from "../private-link-store.cases.ts";
+import { sqlRawRecords } from "../raw-records.cases.ts";
 import { runtimeDatabaseTests } from "../runtime-database.cases.ts";
 import { RuntimeTokenService } from "../runtime-token-service.ts";
 import { saasProjectStoreTests, saasMaintenanceTests } from "../saas-project-store.cases.ts";
@@ -71,6 +73,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       "0019_connection_owner.sql",
       "0020_private_links.sql",
       "0021_slack_sign_ins.sql",
+      "0022_owner_keys.sql",
     ];
     expect(entries.filter((entry) => entry.message === "sqlite migration started")).toEqual(
       migrations.map((migration) => ({ fields: { migration }, message: "sqlite migration started" })),
@@ -578,6 +581,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       "0019_connection_owner.sql",
       "0020_private_links.sql",
       "0021_slack_sign_ins.sql",
+      "0022_owner_keys.sql",
     ]) {
       raw.exec(readFileSync(new URL(`../../../../migrations/${migration}`, import.meta.url), "utf8"));
     }
@@ -762,7 +766,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     second.close();
   });
 
-  it("encrypts pending OAuth state while keeping legacy plaintext state readable", async () => {
+  it("encrypts pending OAuth state and refuses a plaintext state once a key is set", async () => {
     const databasePath = await createDatabasePath();
     const encrypted = new SqliteRuntimeDatabase(databasePath, {
       secretCodec: new AesGcmSecretCodec("local-test-key"),
@@ -789,7 +793,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
     const stored = inspected.prepare("select value from oauth_states where state = ?").get("state-encrypted") as {
       value: string;
     };
-    expect(stored.value).toMatch(/^enc:v1:/);
+    expect(stored.value).toMatch(/^enc:owner:v1:/);
     expect(stored.value).not.toContain("client-secret");
     inspected.close();
     await expect(encrypted.oauthStateStore.take("state-encrypted")).resolves.toMatchObject({
@@ -810,10 +814,7 @@ describe("SqliteRuntimeDatabase", { timeout: 30_000 }, () => {
       .prepare("insert into oauth_states (state, value, created_at, owner) values (?, ?, ?, ?)")
       .run(plainState.state, JSON.stringify(plainState), plainState.createdAt, migratedOwnerId);
     raw.close();
-    await expect(legacy.oauthStateStore.take("state-legacy")).resolves.toEqual({
-      ...plainState,
-      owner: migratedOwnerId,
-    });
+    await expect(legacy.oauthStateStore.take("state-legacy")).rejects.toThrow("not in the current encrypted format");
     legacy.close();
   });
 
@@ -1215,6 +1216,17 @@ describe("SQLite shared storage behaviour", () => {
     path = await createDatabasePath();
   });
   runtimeDatabaseTests(async (options) => new SqliteRuntimeDatabase(path, options));
+  ownerKeyTests(
+    async (options) => new SqliteRuntimeDatabase(path, options),
+    sqlRawRecords(async (sql, values) => {
+      const database = new DatabaseSync(path);
+      try {
+        return database.prepare(sql).all(...values);
+      } finally {
+        database.close();
+      }
+    }),
+  );
 });
 
 it("rolls back credential writes when the request success update fails and recovers after restart", async () => {

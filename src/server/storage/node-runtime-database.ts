@@ -1,5 +1,6 @@
 // Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { RuntimeLogger } from "../../core/types.ts";
+import type { OwnerId } from "../../owner.ts";
 import type { ISecretCodec } from "../secrets/secret-codec-core.ts";
 import type { MigrationSource } from "./migration-source.ts";
 import type { RuntimeDatabase } from "./runtime-database.ts";
@@ -11,6 +12,8 @@ export interface NodeRuntimeDatabase extends RuntimeDatabase {
   close(): void | Promise<void>;
   resetRuntimeData(): void | Promise<void>;
   rotateSecretCodec(nextSecretCodec: ISecretCodec): Promise<void>;
+  rotateOwnerKey(owner: OwnerId): Promise<boolean>;
+  deleteOwner(owner: OwnerId): Promise<void>;
 }
 
 interface CommonOptions {

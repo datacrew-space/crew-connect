@@ -9,7 +9,7 @@ import type { IOAuthClientConfigStore, OAuthClientConfig } from "../../../oauth/
 import type { OwnerId } from "../../../owner.ts";
 import type { D1DatabaseBinding } from "../../cloudflare/cloudflare-bindings.ts";
 import type { ISecretCodec } from "../../secrets/secret-codec-core.ts";
-import type { RequestTransaction } from "../connection-request-store.ts";
+import type { RequestStatement, RequestTransaction } from "../connection-request-store.ts";
 import type {
   CompleteIdempotencyInput,
   IdempotencyClaimInput,
@@ -21,12 +21,16 @@ import type { IRuntimePolicyStore, RuntimePolicyRecord } from "../runtime-policy
 import type { RuntimeRow } from "../runtime-sql.ts";
 import type { IRunLogStore, RunLog, RunLogListInput, RunLogPage, RunLogWriteResult } from "../runtime-store.ts";
 import type { IRuntimeTokenStore, RuntimeTokenRecord } from "../runtime-token-service.ts";
+import type { SqlRead } from "../sql-secrets.ts";
 
 import { parseRuntimeActionHttpResult } from "../../api/runtime-api.ts";
 import { PlainTextSecretCodec } from "../../secrets/secret-codec-core.ts";
+import { secretContext, secretRecords } from "../../secrets/secret-records.ts";
+import { SecretVault } from "../../secrets/secret-vault.ts";
 import { ConnectionRequestStore } from "../connection-request-store.ts";
 import { SqlConnectionStore } from "../connection-store.ts";
 import { SqlOAuthStateStore } from "../oauth-state-store.ts";
+import { SqlOwnerKeyStore } from "../owner-key-store.ts";
 import {
   listRunLogs,
   parseJson,
@@ -41,6 +45,7 @@ import { SaasProjectStore } from "../saas-project-store.ts";
 import { SqlSlackPersonStore } from "../slack-person-store.ts";
 import { SqlSlackSignInStore } from "../slack-sign-in-store.ts";
 import { SqlSpentLinkStore } from "../spent-link-store.ts";
+import { deleteOwnerStatements, planOwnerKeyChange, planServiceKeyChange } from "../sql-secrets.ts";
 import { SqlTriggerStore } from "../trigger-store.ts";
 
 type SecretJsonTable = "oauth_client_configs";
@@ -66,26 +71,63 @@ export class D1RuntimeDatabase implements RuntimeDatabase {
   readonly idempotencyStore: D1IdempotencyStore;
   readonly marketplaceStore: IMarketplaceStore;
 
+  private readonly database: D1DatabaseBinding;
+  private readonly secretCodec: ISecretCodec;
+
   constructor(database: D1DatabaseBinding, options: D1RuntimeDatabaseOptions = {}) {
     const secretCodec = options.secretCodec ?? new PlainTextSecretCodec();
     const transaction: RequestTransaction = async (statements) => {
       const results = await database.batch(statements.map(({ sql, values }) => database.prepare(sql).bind(...values)));
       return results.map((result) => result.results ?? []);
     };
-    this.connectionRequestStore = new ConnectionRequestStore(transaction, secretCodec);
-    this.connectionStore = new SqlConnectionStore(transaction, secretCodec);
-    this.triggerStore = new SqlTriggerStore(transaction, secretCodec);
-    this.saasProjectStore = new SaasProjectStore(transaction, secretCodec);
+    this.database = database;
+    this.secretCodec = secretCodec;
+    const vault = new SecretVault(secretCodec, new SqlOwnerKeyStore(transaction));
+    this.connectionRequestStore = new ConnectionRequestStore(transaction, vault);
+    this.connectionStore = new SqlConnectionStore(transaction, vault);
+    this.triggerStore = new SqlTriggerStore(transaction, vault);
+    this.saasProjectStore = new SaasProjectStore(transaction, vault);
     this.oauthClientConfigStore = new D1OAuthClientConfigStore(database, secretCodec);
-    this.oauthStateStore = new SqlOAuthStateStore(transaction, secretCodec);
+    this.oauthStateStore = new SqlOAuthStateStore(transaction, vault);
     this.slackPersonStore = new SqlSlackPersonStore(transaction);
     this.spentLinkStore = new SqlSpentLinkStore(transaction);
     this.slackSignInStore = new SqlSlackSignInStore(transaction);
     this.runtimeTokenStore = new D1RuntimeTokenStore(database);
     this.runtimePolicyStore = new D1RuntimePolicyStore(database);
     this.runLogStore = new D1RunLogStore(database, options.runLimit ?? DEFAULT_RUN_LIMIT);
-    this.idempotencyStore = new D1IdempotencyStore(database, secretCodec);
+    this.idempotencyStore = new D1IdempotencyStore(database, vault);
     this.marketplaceStore = new D1MarketplaceStore(database);
+  }
+
+  // D1 has no interactive transaction: each step reads first and then writes in one batch, so nothing else may be
+  // writing meanwhile.
+
+  async rotateSecretCodec(nextSecretCodec: ISecretCodec): Promise<void> {
+    await this.write(await planServiceKeyChange(this.read, this.secretCodec, nextSecretCodec));
+  }
+
+  /** Give one owner a new key. False when the owner has none. */
+  async rotateOwnerKey(owner: OwnerId): Promise<boolean> {
+    const writes = await planOwnerKeyChange(this.read, this.secretCodec, owner);
+    await this.write(writes);
+    return writes.length > 0;
+  }
+
+  async deleteOwner(owner: OwnerId): Promise<void> {
+    await this.write(deleteOwnerStatements(owner));
+  }
+
+  private readonly read: SqlRead = async ({ sql, values }) => {
+    const { results } = await this.database
+      .prepare(sql)
+      .bind(...values)
+      .all<RuntimeRow>();
+    return results;
+  };
+
+  private async write(statements: RequestStatement[]): Promise<void> {
+    if (!statements.length) return;
+    await this.database.batch(statements.map(({ sql, values }) => this.database.prepare(sql).bind(...values)));
   }
 }
 
@@ -150,6 +192,8 @@ export class D1OAuthClientConfigStore implements IOAuthClientConfigStore {
   }
 
   async set(config: OAuthClientConfig): Promise<void> {
+    const context = secretContext(secretRecords.oauthClientConfig(config.service));
+    const value = await this.secretCodec.encode(JSON.stringify(config), context);
     await this.database
       .prepare(
         `
@@ -158,7 +202,7 @@ export class D1OAuthClientConfigStore implements IOAuthClientConfigStore {
         on conflict(service) do update set value = excluded.value, updated_at = excluded.updated_at
       `,
       )
-      .bind(config.service, await this.secretCodec.encode(JSON.stringify(config)), new Date().toISOString())
+      .bind(config.service, value, new Date().toISOString())
       .run();
   }
 
@@ -168,10 +212,13 @@ export class D1OAuthClientConfigStore implements IOAuthClientConfigStore {
 
   async list(): Promise<OAuthClientConfig[]> {
     const { results } = await this.database
-      .prepare("select value from oauth_client_configs order by service")
+      .prepare("select service, value from oauth_client_configs order by service")
       .all<RuntimeRow>();
     return await Promise.all(
-      results.map(async (row) => parseJson<OAuthClientConfig>(await this.secretCodec.decode(readString(row, "value")))),
+      results.map(async (row) => {
+        const context = secretContext(secretRecords.oauthClientConfig(readString(row, "service")));
+        return parseJson<OAuthClientConfig>(await this.secretCodec.decode(readString(row, "value"), context));
+      }),
     );
   }
 }
@@ -298,11 +345,11 @@ export class D1RuntimePolicyStore implements IRuntimePolicyStore {
 
 export class D1IdempotencyStore implements IIdempotencyStore {
   private readonly database: D1DatabaseBinding;
-  private readonly secretCodec: ISecretCodec;
+  private readonly vault: SecretVault;
 
-  constructor(database: D1DatabaseBinding, secretCodec: ISecretCodec) {
+  constructor(database: D1DatabaseBinding, vault: SecretVault) {
     this.database = database;
-    this.secretCodec = secretCodec;
+    this.vault = vault;
   }
 
   async claim(input: IdempotencyClaimInput): Promise<IdempotencyClaimResult> {
@@ -349,12 +396,23 @@ export class D1IdempotencyStore implements IIdempotencyStore {
     }
 
     const response = parseRuntimeActionHttpResult(
-      parseJson(await this.secretCodec.decode(readString(row, "response_value"))),
+      parseJson(
+        await this.vault.openFor(
+          input.owner,
+          secretRecords.idempotency(input.keyHash),
+          readString(row, "response_value"),
+        ),
+      ),
     );
     return { kind: "completed", response };
   }
 
   async complete(input: CompleteIdempotencyInput): Promise<boolean> {
+    const value = await this.vault.sealFor(
+      input.owner,
+      secretRecords.idempotency(input.keyHash),
+      JSON.stringify(input.response),
+    );
     const result = await this.database
       .prepare(
         `
@@ -367,14 +425,7 @@ export class D1IdempotencyStore implements IIdempotencyStore {
           and state = 'in_progress'
       `,
       )
-      .bind(
-        await this.secretCodec.encode(JSON.stringify(input.response)),
-        input.expiresAt,
-        input.keyHash,
-        input.claimId,
-        input.requestHash,
-        input.owner,
-      )
+      .bind(value, input.expiresAt, input.keyHash, input.claimId, input.requestHash, input.owner)
       .run();
     return (result.meta.changes ?? 0) > 0;
   }
@@ -471,5 +522,6 @@ async function getSecretJson<T>(
   service: string,
 ): Promise<T | undefined> {
   const row = await database.prepare(`select value from ${table} where service = ?`).bind(service).first<RuntimeRow>();
-  return row ? parseJson<T>(await secretCodec.decode(readString(row, "value"))) : undefined;
+  const context = secretContext(secretRecords.oauthClientConfig(service));
+  return row ? parseJson<T>(await secretCodec.decode(readString(row, "value"), context)) : undefined;
 }

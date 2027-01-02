@@ -127,8 +127,10 @@ openssl rand -base64 32
 ```
 
 Store the encryption key in a password manager or another external secrets vault. If it is lost or
-replaced without first re-encrypting existing D1 records, encrypted credentials, OAuth client
-configuration, and completed idempotent Action responses cannot be recovered. Keep the admin token
+replaced without first re-encrypting the owners' keys and service secrets in D1, encrypted credentials, OAuth client
+configuration, and completed idempotent Action responses cannot be recovered. No command changes the master
+key, replaces an owner's key or deletes an owner on D1 yet. Records encrypted by an earlier version
+(`enc:worker:v1:`) are refused: delete them and connect the accounts again. Keep the admin token
 available to operators who need the admin API.
 
 Paste the generated values when Wrangler prompts for each secret:

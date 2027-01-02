@@ -33,7 +33,7 @@ through runtime options to admit, delay or deny each upstream HTTP attempt.
 | `OOMOL_CONNECT_DATABASE_URL`                | unset                     | PostgreSQL or MongoDB connection URL. When unset, the Node runtime uses SQLite under the data directory.                                                             |
 | `OOMOL_CONNECT_DATABASE_POOL_MAX`           | `10`                      | Maximum database connections per Node runtime instance.                                                                                                              |
 | `OOMOL_CONNECT_DATABASE_CONNECT_TIMEOUT_MS` | `10000`                   | Database connection timeout in milliseconds (MongoDB: server selection).                                                                                             |
-| `OOMOL_CONNECT_ENCRYPTION_KEY`              | required                  | Encrypts credentials, Marketplace API keys, OAuth config, pending OAuth state, and completed idempotent Action responses.                                            |
+| `OOMOL_CONNECT_ENCRYPTION_KEY`              | required                  | Master key: wraps each owner's key and encrypts secrets that belong to no person. See [credentials](credentials.md#a-key-for-each-owner).                            |
 | `OOMOL_CONNECT_SLACK_CLIENT_ID`             | unset                     | Client id of the Slack app that people sign in with to use a [private account link](credentials.md#private-account-links).                                           |
 | `OOMOL_CONNECT_SLACK_CLIENT_SECRET`         | unset                     | Client secret of that app. Without both Slack values private links are refused.                                                                                      |
 | `OOMOL_CONNECT_NEW_ENCRYPTION_KEY`          | unset                     | New key used by `runtime:data rotate-key`.                                                                                                                           |
@@ -142,7 +142,7 @@ npm start
   `readWrite` on that database.
 - Reads go to the primary and writes wait for a majority, whatever the URL says.
 - Stored secrets use `OOMOL_CONNECT_ENCRYPTION_KEY` exactly as with the other backends. Key rotation is
-  one transaction, so every secret moves to the new key or none does. MongoDB limits how long a
+  one transaction, so everything moves to the new key or nothing does. MongoDB limits how long a
   transaction may run (60 seconds by default), which bounds the data one rotation can rewrite.
 - Triggers, the SaaS integration and Marketplace are disabled route groups and have no MongoDB
   storage. Any call into their storage fails with `MongoUnsupportedStorageError`, including

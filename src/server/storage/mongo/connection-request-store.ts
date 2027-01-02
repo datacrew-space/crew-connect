@@ -1,7 +1,7 @@
 // Added for crew-connect. See NOTICE.md.
 import type { ResolvedCredential } from "../../../core/types.ts";
 import type { OwnerId } from "../../../owner.ts";
-import type { ISecretCodec } from "../../secrets/secret-codec-core.ts";
+import type { SecretVault } from "../../secrets/secret-vault.ts";
 import type {
   ConnectionRequest,
   IConnectionRequestStore,
@@ -9,6 +9,7 @@ import type {
 } from "../connection-request-store.ts";
 import type { MongoSession } from "./client.ts";
 
+import { secretRecords } from "../../secrets/secret-records.ts";
 import { matchesBrowserBinding } from "../connection-request-store.ts";
 import { isDuplicateKey, text } from "./client.ts";
 import { providerAccountId } from "./connection-store.ts";
@@ -25,16 +26,20 @@ export class MongoConnectionRequestStore implements Pick<
   Exclude<keyof IConnectionRequestStore, SaasMethod>
 > {
   private readonly mongo: MongoSession;
-  private readonly codec: ISecretCodec;
+  private readonly vault: SecretVault;
 
-  constructor(mongo: MongoSession, codec: ISecretCodec) {
+  constructor(mongo: MongoSession, vault: SecretVault) {
     this.mongo = mongo;
-    this.codec = codec;
+    this.vault = vault;
   }
 
   async create(pending: PendingConnectionRequest): Promise<void> {
     const now = Date.parse(pending.createdAt);
-    const value = await this.codec.encode(JSON.stringify(pending));
+    const value = await this.vault.sealFor(
+      pending.owner,
+      secretRecords.requestValue(pending.connectionRequestId),
+      JSON.stringify(pending),
+    );
     const key = connectionKey(pending.owner, pending.service, pending.connectionName);
     const lockId = JSON.stringify([key.owner, key.service]);
     const { requests, requestLocks } = this.mongo.collections;
@@ -110,7 +115,9 @@ export class MongoConnectionRequestStore implements Pick<
     const claimable = { state: text(state), phase: "pending" as const, expires_at: { $gt: new Date().toISOString() } };
     const found = await requests.findOne(claimable);
     if (!found?.value) return undefined;
-    const pending = JSON.parse(await this.codec.decode(found.value)) as PendingConnectionRequest;
+    const record = secretRecords.requestValue(found._id);
+    const opened = await this.vault.openFor(found.owner as OwnerId, record, found.value);
+    const pending = JSON.parse(opened) as PendingConnectionRequest;
     // A browser-bound request is left untouched without the matching secret.
     if (!matchesBrowserBinding(pending, browserSecret)) return undefined;
     const claimed = await requests.updateOne(claimable, { $set: { phase: "processing", updated_at: Date.now() } });
@@ -140,7 +147,11 @@ export class MongoConnectionRequestStore implements Pick<
   ): Promise<string | undefined> {
     const id = pending.target?.id ?? crypto.randomUUID();
     const revision = crypto.randomUUID();
-    const value = await this.codec.encode(JSON.stringify(credential));
+    const value = await this.vault.sealFor(
+      pending.owner,
+      secretRecords.connection(pending.service, pending.connectionName),
+      JSON.stringify(credential),
+    );
     signal?.throwIfAborted();
     const key = connectionKey(pending.owner, pending.service, pending.connectionName);
     const request = { _id: text(pending.connectionRequestId), owner: key.owner, phase: "processing" as const };
@@ -185,10 +196,10 @@ export class MongoConnectionRequestStore implements Pick<
 }
 
 /** The full contract: the local lifecycle above, and SaaS methods that refuse by name. */
-export function createMongoConnectionRequestStore(mongo: MongoSession, codec: ISecretCodec): IConnectionRequestStore {
+export function createMongoConnectionRequestStore(mongo: MongoSession, vault: SecretVault): IConnectionRequestStore {
   const refuse = (name: SaasMethod) => (): Promise<never> =>
     Promise.reject(new MongoUnsupportedStorageError(`connectionRequestStore.${name}`));
-  return Object.assign(new MongoConnectionRequestStore(mongo, codec), {
+  return Object.assign(new MongoConnectionRequestStore(mongo, vault), {
     createSaas: refuse("createSaas"),
     claimSaas: refuse("claimSaas"),
     saveSaasRequest: refuse("saveSaasRequest"),

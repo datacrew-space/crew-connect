@@ -2,6 +2,7 @@
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { parseOwnerId } from "../src/owner.ts";
 import { logger } from "../src/server/logger.ts";
 import { createSecretCodec } from "../src/server/secrets/secret-codec.ts";
 import {
@@ -18,6 +19,7 @@ const { positionals, values: options } = parseArgs({
   options: {
     "data-dir": { type: "string" },
     plain: { type: "boolean" },
+    owner: { type: "string" },
     yes: { type: "boolean" },
   },
   strict: true,
@@ -26,19 +28,28 @@ const [command] = positionals;
 
 if (
   positionals.length !== 1 ||
-  (command !== "migrate" && command !== "reset" && command !== "rotate-key" && command !== "reset-instance")
+  !["migrate", "reset", "rotate-key", "rotate-owner-key", "delete-owner", "reset-instance"].includes(command)
 ) {
   printUsageAndExit();
 }
 
 const nextEncryptionKey = process.env.OOMOL_CONNECT_NEW_ENCRYPTION_KEY;
+const ownerCommand = command === "rotate-owner-key" || command === "delete-owner";
+const owner = parseOwnerId(options.owner);
+if (ownerCommand ? !owner : options.owner !== undefined) {
+  throw new Error("--owner <owner id> is required by rotate-owner-key and delete-owner, and valid only there.");
+}
 if (command === "migrate") {
   if (options.plain || options.yes || options["data-dir"]) {
     throw new Error("migrate does not accept --plain, --yes, or --data-dir.");
   }
+} else if (command === "rotate-owner-key") {
+  if (options.plain || options.yes) {
+    throw new Error("rotate-owner-key does not accept --plain or --yes.");
+  }
 } else if (command === "rotate-key") {
   if (options.yes) {
-    throw new Error("--yes is only valid with reset or reset-instance.");
+    throw new Error("--yes is only valid with reset, delete-owner or reset-instance.");
   }
   if (!nextEncryptionKey && !options.plain) {
     throw new Error("rotate-key requires OOMOL_CONNECT_NEW_ENCRYPTION_KEY unless --plain is set.");
@@ -48,7 +59,7 @@ if (command === "migrate") {
     throw new Error("--plain is only valid with rotate-key.");
   }
   if (!options.yes) {
-    throw new Error("reset and reset-instance require --yes; stop all runtime replicas first.");
+    throw new Error("reset, delete-owner and reset-instance require --yes; stop all runtime replicas first.");
   }
 }
 
@@ -93,6 +104,12 @@ if (command === "migrate") {
     if (command === "rotate-key") {
       await database.rotateSecretCodec(createSecretCodec(options.plain ? undefined : nextEncryptionKey));
       console.log(`Rotated runtime secret encryption in ${target}.`);
+    } else if (command === "rotate-owner-key") {
+      if (!(await database.rotateOwnerKey(owner!))) throw new Error(`Owner ${owner} has no key in ${target}.`);
+      console.log(`Replaced the key of owner ${owner} in ${target}.`);
+    } else if (command === "delete-owner") {
+      await database.deleteOwner(owner!);
+      console.log(`Deleted the key and stored secrets of owner ${owner} in ${target}.`);
     } else if (command === "reset-instance") {
       const snapshot = await database.saasProjectStore.inspectInstance();
       console.log(`Offline instance reset in ${target}: ${JSON.stringify(snapshot)}`);
@@ -121,11 +138,14 @@ function printUsageAndExit(): never {
   node scripts/runtime-data.ts reset-instance --yes [--data-dir ./data]
   node scripts/runtime-data.ts rotate-key [--data-dir ./data]
   node scripts/runtime-data.ts rotate-key --plain [--data-dir ./data]
+  node scripts/runtime-data.ts rotate-owner-key --owner <id> [--data-dir ./data]
+  node scripts/runtime-data.ts delete-owner --owner <id> --yes [--data-dir ./data]
 
-Stop all runtime replicas before reset, reset-instance, or rotate-key. These commands do not operate on D1.
+Stop all runtime replicas before reset, reset-instance, rotate-key, rotate-owner-key, or delete-owner.
+These commands do not operate on D1.
 reset preserves the instance identity; reset-instance removes only SaaS data and changes the identity without contacting SaaS.
 Set OOMOL_CONNECT_DATABASE_URL to migrate or maintain a PostgreSQL or MongoDB runtime database.
-Set OOMOL_CONNECT_ENCRYPTION_KEY to read/write encrypted runtime credential records.
+Set OOMOL_CONNECT_ENCRYPTION_KEY, the key that wraps each owner's key, to read/write encrypted records.
 Set OOMOL_CONNECT_NEW_ENCRYPTION_KEY when rotating to a new encryption key.`);
   process.exit(1);
 }

@@ -1,9 +1,11 @@
 // Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { StoredSaasConnection } from "../../connection-store.ts";
 import type { OwnerId } from "../../owner.ts";
-import type { ISecretCodec } from "../secrets/secret-codec-core.ts";
+import type { SecretVault } from "../secrets/secret-vault.ts";
 import type { RequestStatement, RequestTransaction } from "./connection-request-store.ts";
 import type { RuntimeRow } from "./runtime-sql.ts";
+
+import { secretRecords } from "../secrets/secret-records.ts";
 
 export interface ManagedProject {
   id: string;
@@ -78,11 +80,11 @@ export type ISaasProjectStore = Pick<SaasProjectStore, keyof SaasProjectStore>;
 /** Persistent project identity, default sources and ordinary account deletion work. */
 export class SaasProjectStore {
   private readonly transaction: RequestTransaction;
-  private readonly codec: ISecretCodec;
+  private readonly vault: SecretVault;
 
-  constructor(transaction: RequestTransaction, codec: ISecretCodec) {
+  constructor(transaction: RequestTransaction, vault: SecretVault) {
     this.transaction = transaction;
-    this.codec = codec;
+    this.vault = vault;
   }
 
   async getInstanceId(): Promise<string> {
@@ -105,14 +107,17 @@ export class SaasProjectStore {
           id: row.managed_project_id as string,
           projectId: row.project_id as string,
           baseUrl: row.base_url as string,
-          apiKey: await this.codec.decode(row.value as string),
+          apiKey: await this.vault.open(
+            secretRecords.saasProject(row.managed_project_id as string),
+            row.value as string,
+          ),
         }
       : undefined;
   }
 
   async saveProject(project: ManagedProject): Promise<boolean> {
-    if (!this.codec.encrypted) throw new Error("SaaS project configuration requires encrypted storage.");
-    const value = await this.codec.encode(project.apiKey);
+    if (!this.vault.encrypted) throw new Error("SaaS project configuration requires encrypted storage.");
+    const value = await this.vault.seal(secretRecords.saasProject(project.id), project.apiKey);
     const [[row]] = await this.transaction([
       {
         sql: `insert into managed_project (id, managed_project_id, project_id, base_url, value)
@@ -242,7 +247,9 @@ export class SaasProjectStore {
         values: [task.managedProjectId],
       },
     ]);
-    if (!project || (await this.codec.decode(project.value as string)) !== rejectedKey) return;
+    if (!project) return;
+    const record = secretRecords.saasProject(task.managedProjectId);
+    if ((await this.vault.open(record, project.value as string)) !== rejectedKey) return;
     await this.transaction([
       {
         sql: `update managed_project set cleanup_paused = 1 where managed_project_id = ? and value = ?
@@ -321,8 +328,9 @@ export class SaasProjectStore {
   }
 }
 
-export async function readSaasConnection(row: RuntimeRow, codec: ISecretCodec): Promise<StoredSaasConnection> {
-  const display = JSON.parse(await codec.decode(row.value as string)) as Pick<
+export async function readSaasConnection(row: RuntimeRow, vault: SecretVault): Promise<StoredSaasConnection> {
+  const record = secretRecords.connection(row.service as string, row.connection_name as string);
+  const display = JSON.parse(await vault.openFor(row.owner as OwnerId, record, row.value as string)) as Pick<
     StoredSaasConnection,
     "profile" | "status" | "comment"
   >;

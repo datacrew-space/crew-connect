@@ -1,20 +1,21 @@
 // Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { IOAuthStateStore, OAuthAuthorizationState } from "../../oauth/oauth-flow-service.ts";
 import type { OwnerId } from "../../owner.ts";
-import type { ISecretCodec } from "../secrets/secret-codec-core.ts";
+import type { SecretVault } from "../secrets/secret-vault.ts";
 import type { RequestTransaction } from "./connection-request-store.ts";
 
 import { normalizeConnectionName } from "../../connection-service.ts";
+import { secretRecords } from "../secrets/secret-records.ts";
 import { initializeRetirement, lockRetirement, retirementMatches } from "./connection-retirement.ts";
 
 /** Pending OAuth state shares the same durable fence and transaction as credential retirement. */
 export class SqlOAuthStateStore implements IOAuthStateStore {
   private readonly transaction: RequestTransaction;
-  private readonly codec: ISecretCodec;
+  private readonly vault: SecretVault;
 
-  constructor(transaction: RequestTransaction, codec: ISecretCodec) {
+  constructor(transaction: RequestTransaction, vault: SecretVault) {
     this.transaction = transaction;
-    this.codec = codec;
+    this.vault = vault;
   }
 
   async deleteCreatedBefore(cutoff: string): Promise<void> {
@@ -23,7 +24,7 @@ export class SqlOAuthStateStore implements IOAuthStateStore {
 
   async set(state: OAuthAuthorizationState): Promise<void> {
     const connectionName = normalizeConnectionName(state.connectionName);
-    const value = await this.codec.encode(JSON.stringify(state));
+    const value = await this.vault.sealFor(state.owner, secretRecords.oauthState(state.state), JSON.stringify(state));
     const fence = retirementMatches(state.owner, state.service, connectionName, state.retirementGeneration);
     await this.transaction([
       initializeRetirement(state.owner, state.service, connectionName, state.retirementGeneration),
@@ -43,8 +44,9 @@ export class SqlOAuthStateStore implements IOAuthStateStore {
       { sql: "delete from oauth_states where state = ? returning value, owner", values: [state] },
     ]);
     if (!row) return undefined;
-    // The column is authoritative: state written before owners existed carries none in its value.
-    const value = JSON.parse(await this.codec.decode(row.value as string)) as OAuthAuthorizationState;
-    return { ...value, owner: row.owner as OwnerId };
+    const owner = row.owner as OwnerId;
+    const value = await this.vault.openFor(owner, secretRecords.oauthState(state), row.value as string);
+    // The column is authoritative.
+    return { ...(JSON.parse(value) as OAuthAuthorizationState), owner };
   }
 }

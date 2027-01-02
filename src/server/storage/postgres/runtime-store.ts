@@ -10,7 +10,7 @@ import type {
 import type { IOAuthClientConfigStore, OAuthClientConfig } from "../../../oauth/oauth-client-config-service.ts";
 import type { OwnerId } from "../../../owner.ts";
 import type { ISecretCodec } from "../../secrets/secret-codec-core.ts";
-import type { RequestTransaction } from "../connection-request-store.ts";
+import type { RequestStatement, RequestTransaction } from "../connection-request-store.ts";
 import type {
   CompleteIdempotencyInput,
   IdempotencyClaimInput,
@@ -23,14 +23,18 @@ import type { IRuntimePolicyStore, RuntimePolicyRecord } from "../runtime-policy
 import type { RuntimeRow } from "../runtime-sql.ts";
 import type { IRunLogStore, RunLog, RunLogListInput, RunLogPage, RunLogWriteResult } from "../runtime-store.ts";
 import type { IRuntimeTokenStore, RuntimeTokenRecord } from "../runtime-token-service.ts";
+import type { SqlRead } from "../sql-secrets.ts";
 import type { PoolClient } from "pg";
 
 import { Pool } from "pg";
 import { parseRuntimeActionHttpResult } from "../../api/runtime-api.ts";
 import { PlainTextSecretCodec } from "../../secrets/secret-codec-core.ts";
+import { secretContext, secretRecords } from "../../secrets/secret-records.ts";
+import { SecretVault } from "../../secrets/secret-vault.ts";
 import { ConnectionRequestStore } from "../connection-request-store.ts";
 import { SqlConnectionStore } from "../connection-store.ts";
 import { SqlOAuthStateStore } from "../oauth-state-store.ts";
+import { SqlOwnerKeyStore } from "../owner-key-store.ts";
 import {
   listRunLogs,
   parseJson,
@@ -45,6 +49,7 @@ import { SaasProjectStore } from "../saas-project-store.ts";
 import { SqlSlackPersonStore } from "../slack-person-store.ts";
 import { SqlSlackSignInStore } from "../slack-sign-in-store.ts";
 import { SqlSpentLinkStore } from "../spent-link-store.ts";
+import { deleteOwnerStatements, planOwnerKeyChange, planServiceKeyChange } from "../sql-secrets.ts";
 import { SqlTriggerStore } from "../trigger-store.ts";
 import { assertPostgresSchemaReady } from "./migrations.ts";
 
@@ -97,19 +102,20 @@ export class PostgresRuntimeDatabase implements RuntimeDatabase {
         }
         return results;
       });
-    this.connectionRequestStore = new ConnectionRequestStore(transaction, this.secretCodec);
-    this.connectionStore = new SqlConnectionStore(transaction, this.secretCodec);
-    this.triggerStore = new SqlTriggerStore(transaction, this.secretCodec);
-    this.saasProjectStore = new SaasProjectStore(transaction, this.secretCodec);
+    const vault = new SecretVault(this.secretCodec, new SqlOwnerKeyStore(transaction));
+    this.connectionRequestStore = new ConnectionRequestStore(transaction, vault);
+    this.connectionStore = new SqlConnectionStore(transaction, vault);
+    this.triggerStore = new SqlTriggerStore(transaction, vault);
+    this.saasProjectStore = new SaasProjectStore(transaction, vault);
     this.oauthClientConfigStore = new PostgresOAuthClientConfigStore(pool, this.secretCodec);
-    this.oauthStateStore = new SqlOAuthStateStore(transaction, this.secretCodec);
+    this.oauthStateStore = new SqlOAuthStateStore(transaction, vault);
     this.slackPersonStore = new SqlSlackPersonStore(transaction);
     this.spentLinkStore = new SqlSpentLinkStore(transaction);
     this.slackSignInStore = new SqlSlackSignInStore(transaction);
     this.runtimeTokenStore = new PostgresRuntimeTokenStore(pool);
     this.runtimePolicyStore = new PostgresRuntimePolicyStore(pool);
     this.runLogStore = new PostgresRunLogStore(pool, options.runLimit ?? DEFAULT_RUN_LIMIT);
-    this.idempotencyStore = new PostgresIdempotencyStore(pool, this.secretCodec);
+    this.idempotencyStore = new PostgresIdempotencyStore(pool, vault);
     this.marketplaceStore = new PostgresMarketplaceStore(pool);
   }
 
@@ -161,120 +167,47 @@ export class PostgresRuntimeDatabase implements RuntimeDatabase {
         delete from provider_preferences;
         delete from slack_people;
         delete from slack_sign_ins;
+        delete from owner_keys;
       `);
     });
   }
 
   async rotateSecretCodec(nextSecretCodec: ISecretCodec): Promise<void> {
+    await this.maintain((read) => planServiceKeyChange(read, this.secretCodec, nextSecretCodec));
+  }
+
+  /** Give one owner a new key. False when the owner has none. Stop other servers first. */
+  async rotateOwnerKey(owner: OwnerId): Promise<boolean> {
+    let found = false;
+    await this.maintain(async (read) => {
+      const writes = await planOwnerKeyChange(read, this.secretCodec, owner);
+      found = writes.length > 0;
+      return writes;
+    });
+    return found;
+  }
+
+  async deleteOwner(owner: OwnerId): Promise<void> {
+    await this.maintain(async () => deleteOwnerStatements(owner));
+  }
+
+  /** Reads and writes of one maintenance step in one transaction: everything changes or nothing does. */
+  private async maintain(plan: (read: SqlRead) => Promise<RequestStatement[]>): Promise<void> {
     await runInTransaction(this.pool, async (client) => {
       await client.query("select pg_advisory_xact_lock(1326382671, 2)");
       await client.query(
-        "lock table connections, oauth_client_configs, oauth_states, connection_requests, idempotency_records, managed_project, oauth_sources, saas_cleanup, instance_identity, trigger_subscriptions, slack_sign_ins in access exclusive mode",
+        "lock table connections, oauth_client_configs, oauth_states, connection_requests, idempotency_records, managed_project, oauth_sources, saas_cleanup, instance_identity, trigger_subscriptions, slack_sign_ins, owner_keys in access exclusive mode",
       );
-      // Voided like the links they carry, which the new key no longer verifies.
-      await client.query("delete from slack_sign_ins");
-
-      const project = await client.query<RuntimeRow>("select value from managed_project where id = 1");
-      if (project.rows.length && !nextSecretCodec.encrypted)
-        throw new Error("SaaS project configuration requires encrypted storage.");
-      for (const row of project.rows) {
-        const value = await nextSecretCodec.encode(await this.secretCodec.decode(readString(row, "value")));
-        await client.query("update managed_project set value = $1 where id = 1", [value]);
-      }
-      const candidates = await client.query<RuntimeRow>(
-        "select id, candidate_value from connection_requests where candidate_value is not null",
-      );
-      for (const row of candidates.rows) {
-        const value = await nextSecretCodec.encode(await this.secretCodec.decode(readString(row, "candidate_value")));
-        await client.query("update connection_requests set candidate_value = $1 where id = $2", [
-          value,
-          readString(row, "id"),
-        ]);
-      }
-      const returnUris = await client.query<RuntimeRow>(
-        "select id, return_uri from connection_requests where return_uri is not null",
-      );
-      for (const row of returnUris.rows) {
-        const value = await nextSecretCodec.encode(await this.secretCodec.decode(readString(row, "return_uri")));
-        await client.query("update connection_requests set return_uri = $1 where id = $2", [
-          value,
-          readString(row, "id"),
-        ]);
-      }
-      const triggerRows = await client.query<RuntimeRow>("select id, value from trigger_subscriptions");
-      for (const row of triggerRows.rows)
-        await client.query("update trigger_subscriptions set value = $1 where id = $2", [
-          await nextSecretCodec.encode(await this.secretCodec.decode(readString(row, "value"))),
-          readString(row, "id"),
-        ]);
-      const connectionRows = await client.query<RuntimeRow>("select id, value from connections");
-      const connections = await Promise.all(
-        connectionRows.rows.map(async (row) => ({
-          id: readString(row, "id"),
-          value: await nextSecretCodec.encode(await this.secretCodec.decode(readString(row, "value"))),
-        })),
-      );
-      for (const connection of connections) {
-        await client.query("update connections set value = $1 where id = $2", [connection.value, connection.id]);
-      }
-
-      const configRows = await client.query<RuntimeRow>("select service, value from oauth_client_configs");
-      const configs = await Promise.all(
-        configRows.rows.map(async (row) => ({
-          service: readString(row, "service"),
-          value: await nextSecretCodec.encode(await this.secretCodec.decode(readString(row, "value"))),
-        })),
-      );
-      for (const config of configs) {
-        await client.query("update oauth_client_configs set value = $1 where service = $2", [
-          config.value,
-          config.service,
-        ]);
-      }
-
-      const requestRows = await client.query<RuntimeRow>(
-        "select id, value from connection_requests where value is not null",
-      );
-      for (const row of requestRows.rows) {
-        const value = await nextSecretCodec.encode(await this.secretCodec.decode(readString(row, "value")));
-        await client.query("update connection_requests set value = $1 where id = $2", [value, readString(row, "id")]);
-      }
-      const stateRows = await client.query<RuntimeRow>("select state, value from oauth_states");
-      const states = await Promise.all(
-        stateRows.rows.map(async (row) => ({
-          state: readString(row, "state"),
-          value: await nextSecretCodec.encode(await this.secretCodec.decode(readString(row, "value"))),
-        })),
-      );
-      for (const state of states) {
-        await client.query("update oauth_states set value = $1 where state = $2", [state.value, state.state]);
-      }
-
-      const responseRows = await client.query<RuntimeRow>(
-        "select owner, key_hash, response_value from idempotency_records where response_value is not null",
-      );
-      const responses = await Promise.all(
-        responseRows.rows.map(async (row) => ({
-          owner: readString(row, "owner"),
-          keyHash: readString(row, "key_hash"),
-          value: await nextSecretCodec.encode(await this.secretCodec.decode(readString(row, "response_value"))),
-        })),
-      );
-      for (const response of responses) {
-        await client.query("update idempotency_records set response_value = $1 where owner = $2 and key_hash = $3", [
-          response.value,
-          response.owner,
-          response.keyHash,
-        ]);
-      }
-
-      const marketplaceRows = await client.query<RuntimeRow>("select value from marketplace_config where id = 1");
-      const marketplaceRow = marketplaceRows.rows[0];
-      if (marketplaceRow) {
-        const config = parseJson<StoredMarketplaceConfig>(readString(marketplaceRow, "value"));
-        config.apiKeyEncrypted = await nextSecretCodec.encode(await this.secretCodec.decode(config.apiKeyEncrypted));
-        await client.query("update marketplace_config set value = $1 where id = 1", [JSON.stringify(config)]);
-      }
+      const run = async ({ sql, values }: RequestStatement): Promise<RuntimeRow[]> => {
+        let index = 0;
+        return (
+          await client.query<RuntimeRow>(
+            sql.replaceAll("?", () => `$${++index}`),
+            values,
+          )
+        ).rows;
+      };
+      for (const write of await plan(run)) await run(write);
     });
   }
 }
@@ -337,17 +270,21 @@ class PostgresOAuthClientConfigStore implements IOAuthClientConfigStore {
       service,
     ]);
     const row = result.rows[0];
-    return row ? parseJson<OAuthClientConfig>(await this.secretCodec.decode(readString(row, "value"))) : undefined;
+    if (!row) return undefined;
+    const context = secretContext(secretRecords.oauthClientConfig(service));
+    return parseJson<OAuthClientConfig>(await this.secretCodec.decode(readString(row, "value"), context));
   }
 
   async set(config: OAuthClientConfig): Promise<void> {
+    const context = secretContext(secretRecords.oauthClientConfig(config.service));
+    const value = await this.secretCodec.encode(JSON.stringify(config), context);
     await this.pool.query(
       `
         insert into oauth_client_configs (service, value, updated_at)
         values ($1, $2, $3)
         on conflict(service) do update set value = excluded.value, updated_at = excluded.updated_at
       `,
-      [config.service, await this.secretCodec.encode(JSON.stringify(config)), new Date().toISOString()],
+      [config.service, value, new Date().toISOString()],
     );
   }
 
@@ -356,11 +293,14 @@ class PostgresOAuthClientConfigStore implements IOAuthClientConfigStore {
   }
 
   async list(): Promise<OAuthClientConfig[]> {
-    const result = await this.pool.query<RuntimeRow>("select value from oauth_client_configs order by service");
+    const result = await this.pool.query<RuntimeRow>(
+      "select service, value from oauth_client_configs order by service",
+    );
     return await Promise.all(
-      result.rows.map(async (row) =>
-        parseJson<OAuthClientConfig>(await this.secretCodec.decode(readString(row, "value"))),
-      ),
+      result.rows.map(async (row) => {
+        const context = secretContext(secretRecords.oauthClientConfig(readString(row, "service")));
+        return parseJson<OAuthClientConfig>(await this.secretCodec.decode(readString(row, "value"), context));
+      }),
     );
   }
 }
@@ -476,11 +416,11 @@ class PostgresRuntimePolicyStore implements IRuntimePolicyStore {
 
 class PostgresIdempotencyStore implements IIdempotencyStore {
   private readonly pool: Pool;
-  private readonly secretCodec: ISecretCodec;
+  private readonly vault: SecretVault;
 
-  constructor(pool: Pool, secretCodec: ISecretCodec) {
+  constructor(pool: Pool, vault: SecretVault) {
     this.pool = pool;
-    this.secretCodec = secretCodec;
+    this.vault = vault;
   }
 
   async claim(input: IdempotencyClaimInput): Promise<IdempotencyClaimResult> {
@@ -521,7 +461,13 @@ class PostgresIdempotencyStore implements IIdempotencyStore {
     return {
       kind: "completed",
       response: parseRuntimeActionHttpResult(
-        parseJson(await this.secretCodec.decode(readString(claim.row, "response_value"))),
+        parseJson(
+          await this.vault.openFor(
+            input.owner,
+            secretRecords.idempotency(input.keyHash),
+            readString(claim.row, "response_value"),
+          ),
+        ),
       ),
     };
   }
@@ -538,7 +484,7 @@ class PostgresIdempotencyStore implements IIdempotencyStore {
           and state = 'in_progress'
       `,
       [
-        await this.secretCodec.encode(JSON.stringify(input.response)),
+        await this.vault.sealFor(input.owner, secretRecords.idempotency(input.keyHash), JSON.stringify(input.response)),
         input.expiresAt,
         input.keyHash,
         input.claimId,

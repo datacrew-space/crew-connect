@@ -122,7 +122,8 @@ responsibility for securing their deployment. At minimum:
 
 - **Enable at-rest encryption.** Set `OOMOL_CONNECT_ENCRYPTION_KEY` so stored credentials, OAuth
   client configuration, and completed idempotent Action response payloads are encrypted
-  (AES-256-GCM). Without it, those payloads are stored in plaintext; completed responses may contain
+  (AES-256-GCM), each person's with a key of their own that the master key wraps, as described in
+  [credentials](docs/credentials.md#a-key-for-each-owner). Without it, those payloads are stored in plaintext; completed responses may contain
   sensitive provider data. The raw `Idempotency-Key` is not stored, but its hash, request
   fingerprint, claim state, and timestamps remain unencrypted metadata. Store the encryption key
   outside the database; losing it makes encrypted records unrecoverable.

@@ -2,33 +2,40 @@
 import type { IConnectionStore, StoredConnection, StoredLocalConnection } from "../../connection-store.ts";
 import type { ResolvedCredential } from "../../core/types.ts";
 import type { OwnerId } from "../../owner.ts";
-import type { ISecretCodec } from "../secrets/secret-codec-core.ts";
+import type { SecretVault } from "../secrets/secret-vault.ts";
 import type { RequestTransaction } from "./connection-request-store.ts";
 import type { RuntimeRow } from "./runtime-sql.ts";
 
 import { HttpRequestError } from "../api/http-utils.ts";
+import { secretRecords } from "../secrets/secret-records.ts";
 import { initializeRetirement, lockRetirement, retirementMatches } from "./connection-retirement.ts";
 import { queueSaasConnections, readSaasConnection } from "./saas-project-store.ts";
 
 /** Connection writes share the request transaction so replacing/deleting remote references cannot lose cleanup work. */
 export class SqlConnectionStore implements IConnectionStore {
   private readonly transaction: RequestTransaction;
-  private readonly codec: ISecretCodec;
+  private readonly vault: SecretVault;
 
-  constructor(transaction: RequestTransaction, codec: ISecretCodec) {
+  constructor(transaction: RequestTransaction, vault: SecretVault) {
     this.transaction = transaction;
-    this.codec = codec;
+    this.vault = vault;
   }
 
   private async read(row: RuntimeRow): Promise<StoredConnection> {
-    if (row.source === "saas") return readSaasConnection(row, this.codec);
+    if (row.source === "saas") return readSaasConnection(row, this.vault);
     return {
       owner: row.owner as OwnerId,
       id: row.id as string,
       revision: row.revision as string,
       service: row.service as string,
       connectionName: row.connection_name as string,
-      credential: JSON.parse(await this.codec.decode(row.value as string)) as ResolvedCredential,
+      credential: JSON.parse(
+        await this.vault.openFor(
+          row.owner as OwnerId,
+          secretRecords.connection(row.service as string, row.connection_name as string),
+          row.value as string,
+        ),
+      ) as ResolvedCredential,
     };
   }
 
@@ -92,7 +99,11 @@ export class SqlConnectionStore implements IConnectionStore {
       retirementGeneration === undefined
         ? { sql: "1 = 1", values: [] }
         : retirementMatches(owner, service, connectionName, retirementGeneration);
-    const value = await this.codec.encode(JSON.stringify(credential));
+    const value = await this.vault.sealFor(
+      owner,
+      secretRecords.connection(service, connectionName),
+      JSON.stringify(credential),
+    );
     const [[accepted], , , [row]] = await this.transaction([
       retirementGeneration === undefined
         ? { sql: "select 1", values: [] }
@@ -141,7 +152,11 @@ export class SqlConnectionStore implements IConnectionStore {
   }
 
   async updateCredential(input: StoredLocalConnection, refresh = false): Promise<boolean> {
-    const value = await this.codec.encode(JSON.stringify(input.credential));
+    const value = await this.vault.sealFor(
+      input.owner,
+      secretRecords.connection(input.service, input.connectionName),
+      JSON.stringify(input.credential),
+    );
     const [, [row]] = await this.transaction([
       { sql: "update connections set revision = revision where id = ?", values: [input.id] },
       {
