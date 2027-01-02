@@ -4,6 +4,7 @@ import type { IMarketplaceStore } from "../../marketplace/marketplace-service.ts
 import type { IOAuthClientConfigStore } from "../../oauth/oauth-client-config-service.ts";
 import type { IOAuthStateStore } from "../../oauth/oauth-flow-service.ts";
 import type { TriggerStore } from "../../triggers/store.ts";
+import type { IClientAppStore } from "./client-app-store.ts";
 import type { IConnectionRequestStore } from "./connection-request-store.ts";
 import type { IIdempotencyStore } from "./idempotency-store.ts";
 import type { IRuntimePolicyStore } from "./runtime-policy-store.ts";
@@ -29,6 +30,7 @@ export interface RuntimeDatabase {
   slackPersonStore: ISlackPersonStore;
   spentLinkStore: ISpentLinkStore;
   slackSignInStore: ISlackSignInStore;
+  clientAppStore: IClientAppStore;
   /**
    * Set by a backend that does not implement the disabled route groups (triggers, SaaS and Marketplace). Their
    * stores then refuse every call, and nothing on a served route may reach them.

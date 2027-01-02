@@ -102,6 +102,13 @@ describe("route classes", () => {
     expect((await app.request(path, { method, ...asRuntime })).status).not.toBe(401);
   });
 
+  it.each(routesOfClass("app-only"))("needs an app key for %s %s", async (method, path) => {
+    const app = await createShippedApp();
+
+    expect((await app.request(path, { method })).status).toBe(401);
+    expect((await app.request(path, { method, ...asRuntime })).status).toBe(403);
+  });
+
   it.each(routesOfClass("admin-only"))("needs the administrator for %s %s", async (method, path) => {
     const app = await createShippedApp();
 

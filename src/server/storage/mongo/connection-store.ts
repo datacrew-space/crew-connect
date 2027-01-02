@@ -7,7 +7,8 @@ import type { ConnectionDocument, MongoSession } from "./client.ts";
 import type { ClientSession, WithId } from "mongodb";
 
 import { secretRecords } from "../../secrets/secret-records.ts";
-import { text } from "./client.ts";
+import { endMongoApprovals } from "./client-app-store.ts";
+import { isDuplicateKey, text } from "./client.ts";
 import { connectionKey, initializeRetirement, lockRetirement } from "./retirement.ts";
 
 export class MongoConnectionStore implements IConnectionStore {
@@ -43,7 +44,15 @@ export class MongoConnectionStore implements IConnectionStore {
     credential: ResolvedCredential,
   ): Promise<StoredLocalConnection> {
     const value = await this.seal(owner, service, connectionName, credential);
-    return this.upsert(owner, service, connectionName, credential, value);
+    const write = (): Promise<StoredLocalConnection> =>
+      this.mongo.transaction((session) => this.upsert(owner, service, connectionName, credential, value, session));
+    try {
+      return await write();
+    } catch (error) {
+      // Another write inserted the name first. A second attempt updates its row.
+      if (!isDuplicateKey(error)) throw error;
+      return write();
+    }
   }
 
   async setIfCurrentGeneration(
@@ -62,24 +71,31 @@ export class MongoConnectionStore implements IConnectionStore {
   }
 
   /** One atomic document update: the revision in the filter is what makes a losing refresh write nothing. */
-  async updateCredential(input: StoredLocalConnection): Promise<boolean> {
+  async updateCredential(input: StoredLocalConnection, refresh = false): Promise<boolean> {
     const value = await this.seal(input.owner, input.service, input.connectionName, input.credential);
-    const result = await this.mongo.collections.connections.updateOne(
-      {
-        _id: text(input.id),
-        ...connectionKey(input.owner, input.service, input.connectionName),
-        revision: text(input.revision),
-      },
-      {
-        $set: {
-          revision: crypto.randomUUID(),
-          value,
-          updated_at: new Date().toISOString(),
-          provider_account_id: providerAccountId(input.credential),
+    return this.mongo.transaction(async (session) => {
+      const result = await this.mongo.collections.connections.updateOne(
+        {
+          _id: text(input.id),
+          ...connectionKey(input.owner, input.service, input.connectionName),
+          revision: text(input.revision),
         },
-      },
-    );
-    return result.matchedCount === 1;
+        {
+          $set: {
+            revision: crypto.randomUUID(),
+            value,
+            updated_at: new Date().toISOString(),
+            provider_account_id: providerAccountId(input.credential),
+          },
+        },
+        { session },
+      );
+      // A token refresh keeps the account, so it ends nothing.
+      if (result.matchedCount === 1 && !refresh) {
+        await endMongoApprovals(this.mongo, input.id, input.credential, session);
+      }
+      return result.matchedCount === 1;
+    });
   }
 
   async delete(owner: OwnerId, service: string, connectionName: string): Promise<void> {
@@ -90,7 +106,8 @@ export class MongoConnectionStore implements IConnectionStore {
     await this.mongo.transaction(async (session) => {
       // Changing the generation first makes every publication still fenced on the old one conflict and lose.
       await retirements.updateOne(key, { $set: { generation } }, { session });
-      await connections.deleteOne(key, { session });
+      const removed = await connections.findOneAndDelete(key, { session });
+      if (removed) await this.mongo.collections.appApprovals.deleteMany({ connection_id: removed._id }, { session });
       await states.deleteMany(key, { session });
       await requests.updateMany(
         { ...key, phase: { $in: ["pending", "processing"] } },
@@ -124,7 +141,7 @@ export class MongoConnectionStore implements IConnectionStore {
     connectionName: string,
     credential: ResolvedCredential,
     value: string,
-    session?: ClientSession,
+    session: ClientSession,
   ): Promise<StoredLocalConnection> {
     const row = await this.mongo.collections.connections.findOneAndUpdate(
       connectionKey(owner, service, connectionName),
@@ -140,6 +157,7 @@ export class MongoConnectionStore implements IConnectionStore {
       { upsert: true, returnDocument: "after", session },
     );
     if (!row) throw new Error("Connection upsert did not return the stored row.");
+    await endMongoApprovals(this.mongo, row._id, credential, session);
     return { owner, id: row._id, revision: row.revision, service, connectionName, credential };
   }
 

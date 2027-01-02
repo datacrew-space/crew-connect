@@ -176,6 +176,7 @@ describe("PostgreSQL migrations with PGlite", () => {
           { name: "0020_private_links.sql" },
           { name: "0021_slack_sign_ins.sql" },
           { name: "0022_owner_keys.sql" },
+          { name: "0023_client_apps.sql" },
         ],
       });
 
@@ -243,6 +244,7 @@ describe("PostgreSQL migrations with a custom migration source", () => {
           { name: "0020_private_links.sql" },
           { name: "0021_slack_sign_ins.sql" },
           { name: "0022_owner_keys.sql" },
+          { name: "0023_client_apps.sql" },
           { name: "9998_custom.sql" },
         ],
       });

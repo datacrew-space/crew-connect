@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- Registered apps with a key each. An app runs actions for a person only after that person approved it for
+  that connection and those actions, and they or an administrator can withdraw it. A private link made
+  before this change is refused: make a new one. See
+  [App Approvals](docs/credentials.md#app-approvals).
+
 ### Changed
 
 - **Breaking:** each owner's stored secrets are encrypted with a key of their own, wrapped by

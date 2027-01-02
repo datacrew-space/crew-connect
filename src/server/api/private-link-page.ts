@@ -1,5 +1,11 @@
 // Added for crew-connect. See NOTICE.md.
-import type { PrivateLinkError, PrivateLinkView } from "../../oauth/private-link-service.ts";
+import type {
+  ActionView,
+  ApprovalsView,
+  ApproveView,
+  ConnectView,
+  PrivateLinkError,
+} from "../../oauth/private-link-service.ts";
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
@@ -46,12 +52,16 @@ export function renderSlackSignInPage(
 /** The page after the Slack sign-in. Agreeing posts the link back; nothing is spent until then. */
 export function renderPrivateLinkPage(
   context: Context,
-  view: PrivateLinkView,
+  view: ConnectView,
   action: string,
   token: string,
 ): Promise<Response> {
   const provider = escapeHtml(view.providerName);
   const scopes = view.scopes.map((scope) => `<li><code>${escapeHtml(scope)}</code></li>`).join("");
+  const approves = view.app
+    ? `<p>Linking also lets the app <strong><bdi>${escapeHtml(view.app.name)}</bdi></strong>, and no other app, use this connection for:</p>
+    ${actionList(view.app.actions)}`
+    : "";
   return respond(
     context,
     200,
@@ -62,14 +72,100 @@ export function renderPrivateLinkPage(
     <p>${provider} will be asked for:</p>
     <ul>${scopes}</ul>
     <p>It is saved as the connection <code>${escapeHtml(view.connectionName)}</code>. An account already connected under this name will be replaced.</p>
+    ${approves}
   </div>
   <form class="actions" method="post" action="${escapeHtml(action)}">
     <input type="hidden" name="token" value="${escapeHtml(token)}">
     <input type="hidden" name="proof" value="${escapeHtml(view.proof)}">
+    ${view.app ? scheduledSwitch : ""}
     <button class="button" type="submit">Continue to ${provider}</button>
   </form>`,
     "'self'",
   );
+}
+
+/** The page on which a person lets one app use one connection. */
+export function renderApprovePage(
+  context: Context,
+  view: ApproveView,
+  action: string,
+  token: string,
+): Promise<Response> {
+  const app = escapeHtml(view.appName);
+  return respond(
+    context,
+    200,
+    "Approve an app",
+    `<div class="header">
+    <h1>Let <bdi>${app}</bdi> use your ${escapeHtml(view.providerName)} account?</h1>
+    <p>Connection <code>${escapeHtml(view.connectionName)}</code>, account <strong><bdi>${escapeHtml(view.accountName)}</bdi></strong>.</p>
+    <p>The app may do this, until you or an administrator withdraw it:</p>
+    ${actionList(view.actions)}
+    <p>If you did not expect this, close this page.</p>
+  </div>
+  <form class="actions" method="post" action="${escapeHtml(action)}">
+    <input type="hidden" name="token" value="${escapeHtml(token)}">
+    <input type="hidden" name="proof" value="${escapeHtml(view.proof)}">
+    ${scheduledSwitch}
+    <button class="button" type="submit">Approve</button>
+  </form>`,
+    "'self'",
+  );
+}
+
+export function renderApprovedPage(context: Context, appName: string): Promise<Response> {
+  return respond(
+    context,
+    200,
+    "Approved",
+    `<div class="header">
+    <h1>Approved</h1>
+    <p><bdi>${escapeHtml(appName)}</bdi> can now use the connection. You can close this page.</p>
+  </div>`,
+    "'none'",
+  );
+}
+
+/** A person's approvals, each with a button that withdraws it. */
+export function renderApprovalsPage(
+  context: Context,
+  view: ApprovalsView,
+  action: string,
+  token: string,
+): Promise<Response> {
+  const rows = view.approvals.map(
+    (
+      approval,
+    ) => `<p><strong><bdi>${escapeHtml(approval.appName)}</bdi></strong> may use your ${escapeHtml(approval.providerName)} connection <code>${escapeHtml(approval.connectionName)}</code>. Scheduled jobs: ${approval.scheduled ? "yes" : "no"}.</p>
+    <ul>${approval.actions.map((id) => `<li><code>${escapeHtml(id)}</code></li>`).join("")}</ul>
+    <form class="actions" method="post" action="${escapeHtml(action)}">
+      <input type="hidden" name="token" value="${escapeHtml(token)}">
+      <input type="hidden" name="proof" value="${escapeHtml(view.proof)}">
+      <input type="hidden" name="approvalId" value="${escapeHtml(approval.id)}">
+      <button class="button" type="submit">Withdraw</button>
+    </form>`,
+  );
+  return respond(
+    context,
+    200,
+    "Your approvals",
+    `<div class="header">
+    <h1>Your approvals</h1>
+    ${rows.length === 0 ? "<p>No app can use your connections.</p>" : ""}
+  </div>
+  ${rows.join("")}`,
+    "'self'",
+  );
+}
+
+const scheduledSwitch =
+  '<label><input type="checkbox" name="scheduled"> Also let its scheduled jobs use this connection</label>';
+
+function actionList(actions: ActionView[]): string {
+  const items = actions.map(
+    (action) => `<li><code>${escapeHtml(action.id)}</code> ${escapeHtml(action.description)}</li>`,
+  );
+  return `<ul>${items.join("")}</ul>`;
 }
 
 /**
@@ -99,6 +195,7 @@ const refusals: Partial<Record<PrivateLinkError["code"], string>> = {
   private_link_unavailable: "Private links are not set up on this server.",
   private_link_slack_failed: "Slack sign-in did not finish. Open the link again and try once more.",
   private_link_wrong_account: "This link is not for the Slack account you signed in with.",
+  private_link_no_connection: "You have no connected account to approve here. Connect it, then ask for a new link.",
 };
 
 /** The answer for a link or sign-in that cannot go on. It gives no internal reason and names nothing. */

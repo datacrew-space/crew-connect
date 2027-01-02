@@ -21,6 +21,24 @@ export type ExecutionTarget =
   | { kind: "saas"; summary: ManagedConnectionSummary; reference: SaasConnectionReference }
   | { kind: "marketplace"; summary: ConnectionSummary };
 
+/** What lets one app's request use one connection. A request from an app is refused without a matching one. */
+export interface AppGrant {
+  app: { id: string; name: string };
+  connectionId: string;
+  /** The provider account the person approved, or null when the provider gives no verified one. */
+  accountId: string | null;
+  /** Whether the app marked the request as a scheduled job's. */
+  scheduled: boolean;
+  /** Whether the approval still stands, asked again once the credential has been read. */
+  confirm(): Promise<boolean>;
+}
+
+/** The one refusal an app gets, whatever was missing. */
+export const appApprovalRefusal = {
+  code: "app_approval_required",
+  message: "This app has no approval for this request.",
+} as const;
+
 interface ResolveExecutionTargetInput {
   connections: Pick<ConnectionService, "getConnectionSummary" | "resolveConnection">;
   owner: OwnerId;
@@ -31,6 +49,8 @@ interface ResolveExecutionTargetInput {
   actionId?: string;
   marketplace?: MarketplaceService;
   policy?: ActionPolicySnapshot;
+  /** Set for a request made with an app key, and the only connection such a request may use. */
+  appGrant?: AppGrant;
   signal?: AbortSignal;
 }
 
@@ -44,6 +64,15 @@ export function resolveExecutionTarget(
 export function resolveExecutionTarget(input: ResolveExecutionTargetInput): Promise<ExecutionTarget>;
 export async function resolveExecutionTarget(input: ResolveExecutionTargetInput): Promise<ExecutionTarget> {
   const authorize = (summary: ConnectionSummary | undefined): void => {
+    const grant = input.appGrant;
+    // Before the no_auth exemption: an approval names a connection, so there is nothing else an app may use.
+    if (
+      grant &&
+      (summary?.id !== grant.connectionId ||
+        (grant.accountId !== null && summary.profile.accountId !== grant.accountId))
+    ) {
+      throw new ExecutionError(appApprovalRefusal.code, appApprovalRefusal.message, "forbidden");
+    }
     if (input.operation !== "trigger" && summary?.authType === "no_auth") return;
     const decision = input.policy?.evaluateConnection(summary?.id);
     if (decision && !decision.allowed) throw new ExecutionPolicyError(decision);
@@ -66,6 +95,10 @@ export async function resolveExecutionTarget(input: ResolveExecutionTargetInput)
     );
     input.signal?.throwIfAborted();
     authorize(connection.summary);
+    // A withdrawal or a reconnect ends the approval, so one that still stands was not overtaken by either.
+    if (input.appGrant && (connection.source !== "local" || !(await input.appGrant.confirm()))) {
+      throw new ExecutionError(appApprovalRefusal.code, appApprovalRefusal.message, "forbidden");
+    }
     if (input.operation === "trigger" && connection.source !== "local") {
       throw new ExecutionError(
         "trigger_source_not_supported",

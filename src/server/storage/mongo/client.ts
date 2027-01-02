@@ -19,6 +19,8 @@ export interface ConnectionDocument {
   value: string;
   updated_at: string;
   provider_account_id: string | null;
+  /** Rewritten while an app approval is saved, so that a reconnect conflicts with it. */
+  approval_fence?: string;
 }
 
 /** The durable fence of one owner's connection name. `lock` is only ever written to make transactions conflict. */
@@ -137,6 +139,28 @@ export interface SpentLinkDocument {
   expires_at: string;
 }
 
+export interface ClientAppDocument {
+  _id: string;
+  name: string;
+  key_hash: string;
+  created_at: string;
+  /** Rewritten while an approval is saved, so that a removal of the app conflicts with it. */
+  approval_fence?: string;
+}
+
+export interface AppApprovalDocument {
+  _id: string;
+  app_id: string;
+  owner: string;
+  connection_id: string;
+  service: string;
+  connection_name: string;
+  account_id: string | null;
+  actions: string[];
+  scheduled: boolean;
+  created_at: string;
+}
+
 export interface MongoCollections {
   connections: Collection<ConnectionDocument>;
   retirements: Collection<RetirementDocument>;
@@ -152,6 +176,8 @@ export interface MongoCollections {
   spentLinks: Collection<SpentLinkDocument>;
   slackSignIns: Collection<SlackSignInDocument>;
   ownerKeys: Collection<OwnerKeyDocument>;
+  clientApps: Collection<ClientAppDocument>;
+  appApprovals: Collection<AppApprovalDocument>;
 }
 
 /**
@@ -205,6 +231,8 @@ export class MongoSession {
       slackPeople: database.collection("slack_people"),
       spentLinks: database.collection("spent_links"),
       slackSignIns: database.collection("slack_sign_ins"),
+      clientApps: database.collection("client_apps"),
+      appApprovals: database.collection("app_approvals"),
       ownerKeys: database.collection("owner_keys"),
     };
   }
@@ -284,6 +312,10 @@ export class MongoSession {
     await c.slackPeople.createIndex({ owner: 1 }, { unique: true });
     await c.spentLinks.createIndex({ expires_at: 1 });
     await c.slackSignIns.createIndex({ expires_at: 1 });
+    await c.clientApps.createIndex({ key_hash: 1 }, { unique: true });
+    await c.appApprovals.createIndex({ app_id: 1, owner: 1, connection_id: 1 }, { unique: true });
+    await c.appApprovals.createIndex({ owner: 1 });
+    await c.appApprovals.createIndex({ connection_id: 1 });
     for (const collection of [c.requestLocks, c.clientConfigs, c.policy, c.ownerKeys]) {
       await createCollection(this.client.db(collection.dbName), collection.collectionName);
     }

@@ -1,3 +1,6 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
+import type { AppGrant } from "../../execution-target.ts";
+
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 
@@ -29,6 +32,7 @@ export interface ActionRequestFingerprintInput {
   connectionId?: string;
   input: unknown;
   runtimeTokenId?: string;
+  appGrant?: AppGrant;
 }
 
 /**
@@ -68,6 +72,13 @@ export function hashActionRequest(input: ActionRequestFingerprintInput): string 
       connectionId: input.connectionId,
       input: canonicalize(input.input, 1),
       runtimeTokenId: input.runtimeTokenId,
+      // Ties a saved answer to the app, the account and the use it was made for.
+      appGrant: input.appGrant && [
+        input.appGrant.app.id,
+        input.appGrant.connectionId,
+        input.appGrant.accountId,
+        input.appGrant.scheduled,
+      ],
     }),
   );
 }

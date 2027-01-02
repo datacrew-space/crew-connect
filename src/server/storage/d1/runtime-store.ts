@@ -27,6 +27,7 @@ import { parseRuntimeActionHttpResult } from "../../api/runtime-api.ts";
 import { PlainTextSecretCodec } from "../../secrets/secret-codec-core.ts";
 import { secretContext, secretRecords } from "../../secrets/secret-records.ts";
 import { SecretVault } from "../../secrets/secret-vault.ts";
+import { SqlClientAppStore } from "../client-app-store.ts";
 import { ConnectionRequestStore } from "../connection-request-store.ts";
 import { SqlConnectionStore } from "../connection-store.ts";
 import { SqlOAuthStateStore } from "../oauth-state-store.ts";
@@ -65,6 +66,7 @@ export class D1RuntimeDatabase implements RuntimeDatabase {
   readonly slackPersonStore: SqlSlackPersonStore;
   readonly spentLinkStore: SqlSpentLinkStore;
   readonly slackSignInStore: SqlSlackSignInStore;
+  readonly clientAppStore: SqlClientAppStore;
   readonly runtimeTokenStore: D1RuntimeTokenStore;
   readonly runtimePolicyStore: D1RuntimePolicyStore;
   readonly runLogStore: D1RunLogStore;
@@ -92,6 +94,7 @@ export class D1RuntimeDatabase implements RuntimeDatabase {
     this.slackPersonStore = new SqlSlackPersonStore(transaction);
     this.spentLinkStore = new SqlSpentLinkStore(transaction);
     this.slackSignInStore = new SqlSlackSignInStore(transaction);
+    this.clientAppStore = new SqlClientAppStore(transaction);
     this.runtimeTokenStore = new D1RuntimeTokenStore(database);
     this.runtimePolicyStore = new D1RuntimePolicyStore(database);
     this.runLogStore = new D1RunLogStore(database, options.runLimit ?? DEFAULT_RUN_LIMIT);

@@ -1,9 +1,11 @@
 // Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
+import type { ClientApp } from "../storage/client-app-store.ts";
 import type { RuntimeGrant } from "../storage/runtime-token-service.ts";
 import type { RuntimeJwtVerifier } from "./runtime-jwt.ts";
 import type { Context, MiddlewareHandler } from "hono";
 
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { appKeyPrefix } from "../client-apps/client-app-service.ts";
 import { isConsoleShellRequest } from "./console-paths.ts";
 import { jsonError } from "./http-utils.ts";
 import { writeRuntimeFailure } from "./runtime-api.ts";
@@ -24,6 +26,7 @@ export interface LocalAuthOptions {
   requireRuntimeAuth?: boolean;
   hasRuntimeTokens?(): Promise<boolean>;
   resolveRuntimeToken?(token: string): Promise<RuntimeGrant | undefined>;
+  resolveAppKey?(key: string): Promise<ClientApp | undefined>;
   verifyRuntimeJwt?: RuntimeJwtVerifier;
 }
 
@@ -57,6 +60,18 @@ export function readRuntimeGrant(context: Context): RuntimeGrant | undefined {
   return runtimeGrants.get(context.req.raw);
 }
 
+const appCallers = new WeakMap<Request, ClientApp>();
+
+/** The app whose key made this request. */
+export function readAppCaller(context: Context): ClientApp | undefined {
+  return appCallers.get(context.req.raw);
+}
+
+/** The whole of what an app key reaches: running an action and asking for its own approval. */
+function isAppPath(path: string, method: string): boolean {
+  return method === "POST" && (path === "/v1/approval-links" || /^\/v1\/actions\/[^/]+$/.test(path));
+}
+
 export function createLocalAuthMiddleware(options: LocalAuthOptions): MiddlewareHandler {
   const adminToken = normalizeToken(options.adminToken);
   const runtimeToken = normalizeToken(options.runtimeToken);
@@ -66,6 +81,7 @@ export function createLocalAuthMiddleware(options: LocalAuthOptions): Middleware
     !options.requireRuntimeAuth &&
     !options.hasRuntimeTokens &&
     !options.resolveRuntimeToken &&
+    !options.resolveAppKey &&
     !options.verifyRuntimeJwt
   ) {
     return async (context, next) => {
@@ -79,6 +95,24 @@ export function createLocalAuthMiddleware(options: LocalAuthOptions): Middleware
     if (isPublicPath(context.req.path, context.req.method)) {
       await next();
       return;
+    }
+
+    // An app key is never any other credential: it reaches its two routes and nothing else.
+    const bearer = readBearerToken(context);
+    if (bearer?.startsWith(appKeyPrefix)) {
+      const app = await options.resolveAppKey?.(bearer);
+      if (app) {
+        if (!isAppPath(context.req.path, context.req.method)) {
+          return writeRuntimeFailure(context, {
+            status: 403,
+            errorCode: "forbidden",
+            message: "An app key cannot use this route.",
+          });
+        }
+        appCallers.set(context.req.raw, app);
+        await next();
+        return;
+      }
     }
 
     if (
@@ -366,6 +400,11 @@ function isConnectionManagementPath(path: string): boolean {
     path.startsWith("/v1/connections/") ||
     path.startsWith("/v1/connection-requests/") ||
     path === "/api/oauth/private-links" ||
+    path === "/api/oauth/approval-pages" ||
+    path === "/api/client-apps" ||
+    path.startsWith("/api/client-apps/") ||
+    path === "/api/app-approvals" ||
+    path.startsWith("/api/app-approvals/") ||
     path === "/api/oauth/connection-requests" ||
     path.startsWith("/api/oauth/connection-requests/")
   );

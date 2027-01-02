@@ -179,6 +179,7 @@ export function deleteOwnerStatements(owner: OwnerId): RequestStatement[] {
       "connection_requests",
       "idempotency_records",
       "runtime_tokens",
+      "app_approvals",
       "owner_keys",
     ].map((table) => ({ sql: `delete from ${table} where owner = ?`, values: [owner] })),
   ];
