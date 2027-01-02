@@ -4,6 +4,8 @@
 
 ### Added
 
+- A private link can add scopes to a Google connection: it asks for what was already granted as well. Send-only
+  Gmail can name its account when the link also asks for `openid email`.
 - Registered apps with a key each. An app runs actions for a person only after that person approved it for
   that connection and those actions, and they or an administrator can withdraw it. A private link made
   before this change is refused: make a new one. See
@@ -11,6 +13,10 @@
 
 ### Changed
 
+- A Google connection can be reconnected only with the same account and YouTube channel, and keeps its refresh
+  token when Google sends none. One whose account Google never named must be disconnected first. A YouTube
+  connection is now identified by its channel, so its first reconnect ends app approvals once. See
+  [Adding scopes later](docs/google-oauth.md#adding-scopes-later).
 - **Breaking:** each owner's stored secrets are encrypted with a key of their own, wrapped by
   `OOMOL_CONNECT_ENCRYPTION_KEY`, and every encrypted value is tied to its record. Values written by an
   earlier version are refused: run `npm run runtime:data -- reset --yes` and connect the accounts again.

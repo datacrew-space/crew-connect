@@ -291,7 +291,8 @@ function refuseLink(context: Context, error: unknown, logger: RuntimeLogger | un
   }
   if (isFlowError(error) || error instanceof ProviderDispatchRequestError) {
     logger?.warn({ errorCode: isFlowError(error) ? error.code : "rate_limited" }, "private link refused");
-    return renderPrivateLinkRefusal(context, 400);
+    const mismatch = isFlowError(error) && error.code === "account_mismatch";
+    return renderPrivateLinkRefusal(context, 400, mismatch ? "account_mismatch" : undefined);
   }
   throw error;
 }

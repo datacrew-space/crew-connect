@@ -190,8 +190,11 @@ export function renderMoveOnPage(context: Context, url: string): Promise<Respons
 const askForNewLink =
   "This link or sign-in cannot be used. Ask for a new link and open it in one browser from start to finish.";
 
+type RefusalCode = PrivateLinkError["code"] | "account_mismatch";
+
 /** The refusals the person can act on. Every other one reads the same. */
-const refusals: Partial<Record<PrivateLinkError["code"], string>> = {
+const refusals: Partial<Record<RefusalCode, string>> = {
+  account_mismatch: "This is a different Google account or channel than the one connected. Nothing was changed.",
   private_link_unavailable: "Private links are not set up on this server.",
   private_link_slack_failed: "Slack sign-in did not finish. Open the link again and try once more.",
   private_link_wrong_account: "This link is not for the Slack account you signed in with.",
@@ -202,7 +205,7 @@ const refusals: Partial<Record<PrivateLinkError["code"], string>> = {
 export function renderPrivateLinkRefusal(
   context: Context,
   status: ContentfulStatusCode,
-  code?: PrivateLinkError["code"],
+  code?: RefusalCode,
 ): Promise<Response> {
   return respond(
     context,

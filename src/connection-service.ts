@@ -31,6 +31,7 @@ import { normalizeCredentialValues } from "./core/credential-fields.ts";
 import { apiKeyCredentialFields } from "./core/provider-setup.ts";
 import { googleOAuthTokenUrl } from "./core/token-renewal.ts";
 import { CredentialResolver, isOAuthCredentialExpired } from "./credential-resolver.ts";
+import { isGoogleOAuth, replacingGoogleCredential } from "./oauth/google-reconnect.ts";
 import {
   providerFetch,
   ProviderDispatchRequestError,
@@ -448,7 +449,8 @@ export class ConnectionService {
     const connectionName = normalizeConnectionName(connectionNameInput);
     const generation =
       retirementGeneration ?? (await this.store.getRetirementGeneration(owner, service, connectionName));
-    const storedCredential = await this.prepareOAuthCredential(service, credential, signal);
+    const prepared = await this.prepareOAuthCredential(service, credential, signal);
+    const storedCredential = await this.replacingOAuthCredential(owner, service, connectionName, prepared);
     const stored = await this.store.setIfCurrentGeneration(
       owner,
       service,
@@ -487,6 +489,23 @@ export class ConnectionService {
       ...credential,
       ...this.mergeCredentialRuntimeData(provider, "oauth2", credential, validation),
     };
+  }
+
+  /**
+   * What a finished consent stores under this name. A Google connection accepts only its own account and channel,
+   * and keeps its refresh token when Google sends none; anything else is replaced as it is.
+   */
+  async replacingOAuthCredential(
+    owner: OwnerId,
+    service: string,
+    connectionName: string,
+    credential: OAuthCredential,
+  ): Promise<OAuthCredential> {
+    const auth = this.getAvailableProvider(service).auth.find((item) => item.type === "oauth2");
+    if (auth?.type !== "oauth2" || !isGoogleOAuth(auth)) return credential;
+    const existing = await this.store.get(owner, service, connectionName);
+    if (!existing || existing.source === "saas" || existing.credential.authType !== "oauth2") return credential;
+    return replacingGoogleCredential(service, existing.credential, credential);
   }
 
   private async selectStoredConnection(

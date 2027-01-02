@@ -241,6 +241,8 @@ export class PrivateLinkService {
       throw new PrivateLinkError("invalid_input", "actions need the appId they are approved for.");
     }
     const ownerId = await this.options.people.ownerFor(checked.workspaceId, checked.userId);
+    const scopes = await this.options.oauthFlow.linkScopes({ ...checked, owner: ownerId });
+    checked = { ...checked, scopes };
     // Refuse now whatever would be refused when the person confirms.
     await this.prepare(settings, ownerId, checked);
     return this.sign(settings, { ...checked, ownerId });

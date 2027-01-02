@@ -33,7 +33,8 @@ export const credentialValidators: CredentialValidators = {
       [401, 403],
     );
     const channel = await readChosenChannel(options);
-    const accountId = account?.email ?? account?.sub ?? channel?.id;
+    // The channel is what the connection acts on, so approvals and later consents are tied to it.
+    const accountId = channel?.id ?? account?.email ?? account?.sub;
     const name = account?.name ?? account?.email ?? "YouTube User";
     return {
       profile: {
