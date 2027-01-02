@@ -196,3 +196,11 @@ This project is a fork of oomol-lab/open-connector v1.9.4. These upstream files 
 - `src/oauth/oauth-credential-refresh-service.ts`
 - `docs/catalog-format.md`
 - `src/providers/googledocs/actions.ts`
+- `CHANGELOG.md`
+- `src/marketplace/marketplace-service.test.ts`
+- `src/marketplace/marketplace-service.ts`
+- `src/server/secrets/secret-codec-core.ts`
+- `src/server/secrets/secret-codec.test.ts`
+- `src/server/secrets/secret-codec.ts`
+- `src/server/secrets/worker-secret-codec.test.ts`
+- `src/server/secrets/worker-secret-codec.ts`

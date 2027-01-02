@@ -9,7 +9,7 @@ import type {
 import type { IOAuthClientConfigStore, OAuthClientConfig } from "../../../oauth/oauth-client-config-service.ts";
 import type { OwnerId } from "../../../owner.ts";
 import type { ISecretCodec } from "../../secrets/secret-codec-core.ts";
-import type { RequestTransaction } from "../connection-request-store.ts";
+import type { RequestStatement, RequestTransaction } from "../connection-request-store.ts";
 import type {
   CompleteIdempotencyInput,
   IdempotencyClaimInput,
@@ -21,15 +21,19 @@ import type { RuntimeDatabase } from "../runtime-database.ts";
 import type { IRuntimePolicyStore, RuntimePolicyRecord } from "../runtime-policy-store.ts";
 import type { IRunLogStore, RunLog, RunLogListInput, RunLogPage, RunLogWriteResult } from "../runtime-store.ts";
 import type { IRuntimeTokenStore, RuntimeTokenRecord } from "../runtime-token-service.ts";
+import type { SqlRead } from "../sql-secrets.ts";
 import type { StatementSync } from "node:sqlite";
 
 import { DatabaseSync } from "node:sqlite";
 import { parseRuntimeActionHttpResult } from "../../api/runtime-api.ts";
 import { PlainTextSecretCodec } from "../../secrets/secret-codec-core.ts";
+import { secretContext, secretRecords } from "../../secrets/secret-records.ts";
+import { SecretVault } from "../../secrets/secret-vault.ts";
 import { ConnectionRequestStore } from "../connection-request-store.ts";
 import { SqlConnectionStore } from "../connection-store.ts";
 import { defaultMigrationSource } from "../migration-source.ts";
 import { SqlOAuthStateStore } from "../oauth-state-store.ts";
+import { SqlOwnerKeyStore } from "../owner-key-store.ts";
 import {
   listRunLogs,
   parseJson,
@@ -44,6 +48,7 @@ import { SaasProjectStore } from "../saas-project-store.ts";
 import { SqlSlackPersonStore } from "../slack-person-store.ts";
 import { SqlSlackSignInStore } from "../slack-sign-in-store.ts";
 import { SqlSpentLinkStore } from "../spent-link-store.ts";
+import { deleteOwnerStatements, planOwnerKeyChange, planServiceKeyChange } from "../sql-secrets.ts";
 import { SqlTriggerStore } from "../trigger-store.ts";
 
 type SecretJsonTable = "oauth_client_configs";
@@ -64,27 +69,6 @@ interface SecretJsonInput {
 
 interface SetServiceJsonInput extends SecretJsonInput {
   value: unknown;
-}
-
-interface RotatedConnectionSecret {
-  id: string;
-  value: string;
-}
-
-interface RotatedServiceSecret {
-  service: string;
-  value: string;
-}
-
-interface RotatedIdempotencySecret {
-  owner: string;
-  keyHash: string;
-  value: string;
-}
-
-interface RotatedStateSecret {
-  state: string;
-  value: string;
 }
 
 /**
@@ -117,19 +101,20 @@ export class SqliteRuntimeDatabase implements RuntimeDatabase {
       runInTransaction(this.database, () =>
         statements.map(({ sql, values }) => this.database.prepare(sql).all(...values)),
       );
-    this.connectionRequestStore = new ConnectionRequestStore(transaction, this.secretCodec);
-    this.connectionStore = new SqlConnectionStore(transaction, this.secretCodec);
-    this.triggerStore = new SqlTriggerStore(transaction, this.secretCodec);
-    this.saasProjectStore = new SaasProjectStore(transaction, this.secretCodec);
+    const vault = new SecretVault(this.secretCodec, new SqlOwnerKeyStore(transaction));
+    this.connectionRequestStore = new ConnectionRequestStore(transaction, vault);
+    this.connectionStore = new SqlConnectionStore(transaction, vault);
+    this.triggerStore = new SqlTriggerStore(transaction, vault);
+    this.saasProjectStore = new SaasProjectStore(transaction, vault);
     this.oauthClientConfigStore = new SqliteOAuthClientConfigStore(this.database, this.secretCodec);
-    this.oauthStateStore = new SqlOAuthStateStore(transaction, this.secretCodec);
+    this.oauthStateStore = new SqlOAuthStateStore(transaction, vault);
     this.slackPersonStore = new SqlSlackPersonStore(transaction);
     this.spentLinkStore = new SqlSpentLinkStore(transaction);
     this.slackSignInStore = new SqlSlackSignInStore(transaction);
     this.runtimeTokenStore = new SqliteRuntimeTokenStore(this.database);
     this.runtimePolicyStore = new SqliteRuntimePolicyStore(this.database);
     this.runLogStore = new SqliteRunLogStore(this.database, options.runLimit ?? DEFAULT_RUN_LIMIT);
-    this.idempotencyStore = new SqliteIdempotencyStore(this.database, this.secretCodec);
+    this.idempotencyStore = new SqliteIdempotencyStore(this.database, vault);
     this.marketplaceStore = new SqliteMarketplaceStore(this.database);
   }
 
@@ -138,96 +123,30 @@ export class SqliteRuntimeDatabase implements RuntimeDatabase {
   }
 
   async rotateSecretCodec(nextSecretCodec: ISecretCodec): Promise<void> {
+    await this.maintain((read) => planServiceKeyChange(read, this.secretCodec, nextSecretCodec));
+  }
+
+  /** Give one owner a new key. False when the owner has none. Stop other servers first. */
+  async rotateOwnerKey(owner: OwnerId): Promise<boolean> {
+    let found = false;
+    await this.maintain(async (read) => {
+      const writes = await planOwnerKeyChange(read, this.secretCodec, owner);
+      found = writes.length > 0;
+      return writes;
+    });
+    return found;
+  }
+
+  async deleteOwner(owner: OwnerId): Promise<void> {
+    await this.maintain(async () => deleteOwnerStatements(owner));
+  }
+
+  /** Reads and writes of one maintenance step in one transaction: everything changes or nothing does. */
+  private async maintain(plan: (read: SqlRead) => Promise<RequestStatement[]>): Promise<void> {
     this.database.exec("begin immediate");
     try {
-      // Voided like the links they carry, which the new key no longer verifies.
-      this.database.exec("delete from slack_sign_ins");
-      const project = this.database.prepare("select value from managed_project where id = 1").get();
-      if (project && !nextSecretCodec.encrypted)
-        throw new Error("SaaS project configuration requires encrypted storage.");
-      const projectValue = project
-        ? await nextSecretCodec.encode(await this.secretCodec.decode(readString(project, "value")))
-        : undefined;
-      const candidates = await Promise.all(
-        this.database
-          .prepare("select id, candidate_value from connection_requests where candidate_value is not null")
-          .all()
-          .map(async (row) => ({
-            id: readString(row, "id"),
-            value: await nextSecretCodec.encode(await this.secretCodec.decode(readString(row, "candidate_value"))),
-          })),
-      );
-      const returnUris = await Promise.all(
-        this.database
-          .prepare("select id, return_uri from connection_requests where return_uri is not null")
-          .all()
-          .map(async (row) => ({
-            id: readString(row, "id"),
-            value: await nextSecretCodec.encode(await this.secretCodec.decode(readString(row, "return_uri"))),
-          })),
-      );
-      const triggerSecrets = await Promise.all(
-        this.database
-          .prepare("select id, value from trigger_subscriptions")
-          .all()
-          .map(async (row) => ({
-            id: readString(row, "id"),
-            value: await nextSecretCodec.encode(await this.secretCodec.decode(readString(row, "value"))),
-          })),
-      );
-      const connections = await readRotatedConnectionSecrets(this.database, this.secretCodec, nextSecretCodec);
-      const oauthConfigs = await readRotatedServiceSecrets(
-        this.database,
-        this.secretCodec,
-        nextSecretCodec,
-        "oauth_client_configs",
-      );
-      const requestSecrets = await Promise.all(
-        this.database
-          .prepare("select id, value from connection_requests where value is not null")
-          .all()
-          .map(async (row) => ({
-            id: readString(row, "id"),
-            value: await nextSecretCodec.encode(await this.secretCodec.decode(readString(row, "value"))),
-          })),
-      );
-      const oauthStates = await readRotatedStateSecrets(this.database, this.secretCodec, nextSecretCodec);
-      const idempotencyResponses = await readRotatedIdempotencySecrets(
-        this.database,
-        this.secretCodec,
-        nextSecretCodec,
-      );
-      const marketplaceConfig = await this.marketplaceStore.getConfig();
-      const rotatedMarketplaceConfig = marketplaceConfig
-        ? {
-            ...marketplaceConfig,
-            apiKeyEncrypted: await nextSecretCodec.encode(
-              await this.secretCodec.decode(marketplaceConfig.apiKeyEncrypted),
-            ),
-          }
-        : undefined;
-      if (projectValue) this.database.prepare("update managed_project set value = ? where id = 1").run(projectValue);
-      for (const candidate of candidates)
-        this.database
-          .prepare("update connection_requests set candidate_value = ? where id = ?")
-          .run(candidate.value, candidate.id);
-      for (const uri of returnUris)
-        this.database.prepare("update connection_requests set return_uri = ? where id = ?").run(uri.value, uri.id);
-      for (const record of triggerSecrets)
-        this.database.prepare("update trigger_subscriptions set value = ? where id = ?").run(record.value, record.id);
-      writeRotatedConnectionSecrets(this.database, connections);
-      writeRotatedServiceSecrets(this.database, "oauth_client_configs", oauthConfigs);
-      writeRotatedStateSecrets(this.database, oauthStates);
-      for (const request of requestSecrets)
-        this.database
-          .prepare("update connection_requests set value = ? where id = ? and value is not null")
-          .run(request.value, request.id);
-      writeRotatedIdempotencySecrets(this.database, idempotencyResponses);
-      if (rotatedMarketplaceConfig) {
-        this.database
-          .prepare("update marketplace_config set value = ? where id = 1")
-          .run(JSON.stringify(rotatedMarketplaceConfig));
-      }
+      const writes = await plan(async ({ sql, values }) => this.database.prepare(sql).all(...values));
+      for (const { sql, values } of writes) this.database.prepare(sql).all(...values);
       this.database.exec("commit");
     } catch (error) {
       this.database.exec("rollback");
@@ -255,6 +174,7 @@ export class SqliteRuntimeDatabase implements RuntimeDatabase {
       delete from provider_preferences;
       delete from slack_people;
       delete from slack_sign_ins;
+      delete from owner_keys;
     `);
     });
   }
@@ -343,9 +263,12 @@ export class SqliteOAuthClientConfigStore implements IOAuthClientConfigStore {
   }
 
   async list(): Promise<OAuthClientConfig[]> {
-    const rows = this.database.prepare("select value from oauth_client_configs order by service").all();
+    const rows = this.database.prepare("select service, value from oauth_client_configs order by service").all();
     return await Promise.all(
-      rows.map(async (row) => parseJson<OAuthClientConfig>(await this.secretCodec.decode(readString(row, "value")))),
+      rows.map(async (row) => {
+        const context = secretContext(secretRecords.oauthClientConfig(readString(row, "service")));
+        return parseJson<OAuthClientConfig>(await this.secretCodec.decode(readString(row, "value"), context));
+      }),
     );
   }
 }
@@ -467,11 +390,11 @@ export class SqliteRuntimePolicyStore implements IRuntimePolicyStore {
 
 export class SqliteIdempotencyStore implements IIdempotencyStore {
   private readonly database: DatabaseSync;
-  private readonly secretCodec: ISecretCodec;
+  private readonly vault: SecretVault;
 
-  constructor(database: DatabaseSync, secretCodec: ISecretCodec) {
+  constructor(database: DatabaseSync, vault: SecretVault) {
     this.database = database;
-    this.secretCodec = secretCodec;
+    this.vault = vault;
   }
 
   async claim(input: IdempotencyClaimInput): Promise<IdempotencyClaimResult> {
@@ -521,13 +444,23 @@ export class SqliteIdempotencyStore implements IIdempotencyStore {
     return {
       kind: "completed",
       response: parseRuntimeActionHttpResult(
-        parseJson(await this.secretCodec.decode(readString(claim.row, "response_value"))),
+        parseJson(
+          await this.vault.openFor(
+            input.owner,
+            secretRecords.idempotency(input.keyHash),
+            readString(claim.row, "response_value"),
+          ),
+        ),
       ),
     };
   }
 
   async complete(input: CompleteIdempotencyInput): Promise<boolean> {
-    const responseValue = await this.secretCodec.encode(JSON.stringify(input.response));
+    const responseValue = await this.vault.sealFor(
+      input.owner,
+      secretRecords.idempotency(input.keyHash),
+      JSON.stringify(input.response),
+    );
     const result = this.database
       .prepare(
         `
@@ -681,100 +614,6 @@ function runSqliteMigrations(database: DatabaseSync, migrations: MigrationSource
   );
 }
 
-async function readRotatedConnectionSecrets(
-  database: DatabaseSync,
-  currentCodec: ISecretCodec,
-  nextCodec: ISecretCodec,
-): Promise<RotatedConnectionSecret[]> {
-  const rows = database.prepare("select id, value from connections").all();
-  return await Promise.all(
-    rows.map(async (row) => ({
-      id: readString(row, "id"),
-      value: await nextCodec.encode(await currentCodec.decode(readString(row, "value"))),
-    })),
-  );
-}
-
-function writeRotatedConnectionSecrets(database: DatabaseSync, connections: RotatedConnectionSecret[]): void {
-  const statement = database.prepare("update connections set value = ? where id = ?");
-  for (const connection of connections) {
-    statement.run(connection.value, connection.id);
-  }
-}
-
-async function readRotatedServiceSecrets(
-  database: DatabaseSync,
-  currentCodec: ISecretCodec,
-  nextCodec: ISecretCodec,
-  table: SecretJsonTable,
-): Promise<RotatedServiceSecret[]> {
-  const rows = database.prepare(`select service, value from ${table}`).all();
-  return await Promise.all(
-    rows.map(async (row) => ({
-      service: readString(row, "service"),
-      value: await nextCodec.encode(await currentCodec.decode(readString(row, "value"))),
-    })),
-  );
-}
-
-function writeRotatedServiceSecrets(
-  database: DatabaseSync,
-  table: SecretJsonTable,
-  services: RotatedServiceSecret[],
-): void {
-  const statement = database.prepare(`update ${table} set value = ? where service = ?`);
-  for (const service of services) {
-    statement.run(service.value, service.service);
-  }
-}
-
-async function readRotatedStateSecrets(
-  database: DatabaseSync,
-  currentCodec: ISecretCodec,
-  nextCodec: ISecretCodec,
-): Promise<RotatedStateSecret[]> {
-  const rows = database.prepare("select state, value from oauth_states").all();
-  return await Promise.all(
-    rows.map(async (row) => ({
-      state: readString(row, "state"),
-      value: await nextCodec.encode(await currentCodec.decode(readString(row, "value"))),
-    })),
-  );
-}
-
-function writeRotatedStateSecrets(database: DatabaseSync, states: RotatedStateSecret[]): void {
-  const statement = database.prepare("update oauth_states set value = ? where state = ?");
-  for (const state of states) {
-    statement.run(state.value, state.state);
-  }
-}
-
-async function readRotatedIdempotencySecrets(
-  database: DatabaseSync,
-  currentCodec: ISecretCodec,
-  nextCodec: ISecretCodec,
-): Promise<RotatedIdempotencySecret[]> {
-  const rows = database
-    .prepare("select owner, key_hash, response_value from idempotency_records where response_value is not null")
-    .all();
-  return await Promise.all(
-    rows.map(async (row) => ({
-      owner: readString(row, "owner"),
-      keyHash: readString(row, "key_hash"),
-      value: await nextCodec.encode(await currentCodec.decode(readString(row, "response_value"))),
-    })),
-  );
-}
-
-function writeRotatedIdempotencySecrets(database: DatabaseSync, responses: RotatedIdempotencySecret[]): void {
-  const statement = database.prepare(
-    "update idempotency_records set response_value = ? where owner = ? and key_hash = ?",
-  );
-  for (const response of responses) {
-    statement.run(response.value, response.owner, response.keyHash);
-  }
-}
-
 function runInTransaction<T>(database: DatabaseSync, work: () => T): T {
   database.exec("begin immediate");
   try {
@@ -789,7 +628,8 @@ function runInTransaction<T>(database: DatabaseSync, work: () => T): T {
 
 async function getSecretJson<T>(input: SecretJsonInput): Promise<T | undefined> {
   const stored = getStoredValue(input.database, input.table, "service", input.service);
-  return stored ? parseJson<T>(await input.secretCodec.decode(stored)) : undefined;
+  const context = secretContext(secretRecords.oauthClientConfig(input.service));
+  return stored ? parseJson<T>(await input.secretCodec.decode(stored, context)) : undefined;
 }
 
 function getStoredValue(
@@ -803,6 +643,8 @@ function getStoredValue(
 }
 
 async function setServiceJson(input: SetServiceJsonInput): Promise<void> {
+  const context = secretContext(secretRecords.oauthClientConfig(input.service));
+  const sealed = await input.secretCodec.encode(JSON.stringify(input.value), context);
   input.database
     .prepare(
       `
@@ -811,5 +653,5 @@ async function setServiceJson(input: SetServiceJsonInput): Promise<void> {
       on conflict(service) do update set value = excluded.value, updated_at = excluded.updated_at
     `,
     )
-    .run(input.service, await input.secretCodec.encode(JSON.stringify(input.value)), new Date().toISOString());
+    .run(input.service, sealed, new Date().toISOString());
 }

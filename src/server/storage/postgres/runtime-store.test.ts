@@ -11,8 +11,10 @@ import { AesGcmSecretCodec } from "../../secrets/secret-codec.ts";
 import { connectionRequestStoreTests } from "../connection-request-store.cases.ts";
 import { defaultMigrationSource } from "../migration-source.ts";
 import { createNodeRuntimeDatabase, migratePostgresRuntimeDatabase } from "../node-runtime-database.ts";
+import { ownerKeyTests } from "../owner-keys.cases.ts";
 import { ownerSeparationTests } from "../owner-separation.cases.ts";
 import { privateLinkResetTests, privateLinkStoreTests } from "../private-link-store.cases.ts";
+import { sqlRawRecords } from "../raw-records.cases.ts";
 import { runtimeDatabaseTests } from "../runtime-database.cases.ts";
 import { RuntimeTokenService } from "../runtime-token-service.ts";
 import { saasProjectStoreTests, saasMaintenanceTests } from "../saas-project-store.cases.ts";
@@ -173,6 +175,7 @@ describe("PostgreSQL migrations with PGlite", () => {
           { name: "0019_connection_owner.sql" },
           { name: "0020_private_links.sql" },
           { name: "0021_slack_sign_ins.sql" },
+          { name: "0022_owner_keys.sql" },
         ],
       });
 
@@ -239,6 +242,7 @@ describe("PostgreSQL migrations with a custom migration source", () => {
           { name: "0019_connection_owner.sql" },
           { name: "0020_private_links.sql" },
           { name: "0021_slack_sign_ins.sql" },
+          { name: "0022_owner_keys.sql" },
           { name: "9998_custom.sql" },
         ],
       });
@@ -328,6 +332,23 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
   privateLinkResetTests(() => database);
   runtimeDatabaseTests((options) => PostgresRuntimeDatabase.open(testServer.url, options));
   triggerStoreTests(() => database);
+  ownerKeyTests(
+    (options) => PostgresRuntimeDatabase.open(testServer.url, options),
+    sqlRawRecords(async (sql, values) => {
+      let index = 0;
+      const pool = new Pool({ connectionString: testServer.url, max: 1 });
+      try {
+        return (
+          await pool.query(
+            sql.replaceAll("?", () => `$${++index}`),
+            values,
+          )
+        ).rows;
+      } finally {
+        await pool.end();
+      }
+    }),
+  );
 
   it("rotates the key for same-named connections of two owners without crossing them", async () => {
     const other = parseOwnerId("owner-second")!;

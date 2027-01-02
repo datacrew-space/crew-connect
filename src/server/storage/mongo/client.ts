@@ -111,6 +111,13 @@ export interface IdempotencyDocument {
   expires_at: string;
 }
 
+/** One owner's data key, wrapped by the service key. */
+export interface OwnerKeyDocument {
+  _id: string;
+  wrapped_key: string;
+  created_at: string;
+}
+
 export interface SlackPersonDocument {
   workspace_id: string;
   user_id: string;
@@ -144,6 +151,7 @@ export interface MongoCollections {
   slackPeople: Collection<SlackPersonDocument>;
   spentLinks: Collection<SpentLinkDocument>;
   slackSignIns: Collection<SlackSignInDocument>;
+  ownerKeys: Collection<OwnerKeyDocument>;
 }
 
 /**
@@ -197,6 +205,7 @@ export class MongoSession {
       slackPeople: database.collection("slack_people"),
       spentLinks: database.collection("spent_links"),
       slackSignIns: database.collection("slack_sign_ins"),
+      ownerKeys: database.collection("owner_keys"),
     };
   }
 
@@ -275,7 +284,7 @@ export class MongoSession {
     await c.slackPeople.createIndex({ owner: 1 }, { unique: true });
     await c.spentLinks.createIndex({ expires_at: 1 });
     await c.slackSignIns.createIndex({ expires_at: 1 });
-    for (const collection of [c.requestLocks, c.clientConfigs, c.policy]) {
+    for (const collection of [c.requestLocks, c.clientConfigs, c.policy, c.ownerKeys]) {
       await createCollection(this.client.db(collection.dbName), collection.collectionName);
     }
   }

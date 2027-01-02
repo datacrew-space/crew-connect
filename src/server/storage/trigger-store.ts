@@ -1,29 +1,31 @@
 // Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { OwnerId } from "../../owner.ts";
 import type { TriggerSubscription, TriggerStore } from "../../triggers/store.ts";
-import type { ISecretCodec } from "../secrets/secret-codec-core.ts";
+import type { SecretVault } from "../secrets/secret-vault.ts";
 import type { RequestTransaction } from "./connection-request-store.ts";
 import type { RuntimeRow } from "./runtime-sql.ts";
 
 import { HttpRequestError } from "../api/http-utils.ts";
+import { secretRecords } from "../secrets/secret-records.ts";
 
 export class SqlTriggerStore implements TriggerStore {
   private readonly transaction: RequestTransaction;
-  private readonly codec: ISecretCodec;
-  constructor(transaction: RequestTransaction, codec: ISecretCodec) {
+  private readonly vault: SecretVault;
+  constructor(transaction: RequestTransaction, vault: SecretVault) {
     this.transaction = transaction;
-    this.codec = codec;
+    this.vault = vault;
   }
 
   private async read(row: RuntimeRow): Promise<TriggerSubscription> {
-    const record = JSON.parse(await this.codec.decode(row.value as string)) as TriggerSubscription;
-    // The column is authoritative: subscriptions written before owners existed carry none in their value.
-    return { ...record, ownerId: row.owner as OwnerId };
+    const ownerId = row.owner as OwnerId;
+    const value = await this.vault.openFor(ownerId, secretRecords.trigger(row.id as string), row.value as string);
+    // The column is authoritative.
+    return { ...(JSON.parse(value) as TriggerSubscription), ownerId };
   }
 
   async list(): Promise<TriggerSubscription[]> {
     const [rows] = await this.transaction([
-      { sql: "select value, owner from trigger_subscriptions order by id", values: [] },
+      { sql: "select id, value, owner from trigger_subscriptions order by id", values: [] },
     ]);
     return Promise.all(rows.map((row) => this.read(row)));
   }
@@ -31,7 +33,7 @@ export class SqlTriggerStore implements TriggerStore {
   async listFlowTriggersForMaintenance(now: number, limit: number): Promise<TriggerSubscription[]> {
     const [rows] = await this.transaction([
       {
-        sql: `select value, owner from trigger_subscriptions where mode <> 'resource-set'
+        sql: `select id, value, owner from trigger_subscriptions where mode <> 'resource-set'
       and status in ('active', 'deleting') and maintenance_at <= ? and (lease_until is null or lease_until <= ?)
       order by maintenance_at, id limit ?`,
         values: [now, now, limit],
@@ -42,13 +44,13 @@ export class SqlTriggerStore implements TriggerStore {
 
   async getFlowTrigger(id: string): Promise<TriggerSubscription | null> {
     const [[row]] = await this.transaction([
-      { sql: "select value, owner from trigger_subscriptions where id = ?", values: [id] },
+      { sql: "select id, value, owner from trigger_subscriptions where id = ?", values: [id] },
     ]);
     return row ? this.read(row) : null;
   }
 
   async insertFlowTrigger(record: TriggerSubscription): Promise<TriggerSubscription> {
-    const value = await this.codec.encode(JSON.stringify(record));
+    const value = await this.vault.sealFor(record.ownerId, secretRecords.trigger(record.id), JSON.stringify(record));
     const [, , [row]] = await this.transaction([
       {
         sql: "update connections set revision = revision where id = ? and owner = ? and revision = ? and source = 'local' returning id",
@@ -62,7 +64,7 @@ export class SqlTriggerStore implements TriggerStore {
         sql: `insert into trigger_subscriptions (id, mode, token_id, connection_id, trigger_id, status, reconcile_at, value, owner)
         select ?, ?, ?, ?, ?, ?, ?, ?, ? where exists (select 1 from connections where id = ? and owner = ? and revision = ? and source = 'local')
         and (? = 'resource-set' or exists (select 1 from runtime_tokens where id = ? and owner = ?))
-        on conflict (id) do nothing returning value, owner`,
+        on conflict (id) do nothing returning id, value, owner`,
         values: [
           record.id,
           record.mode,
@@ -104,7 +106,7 @@ export class SqlTriggerStore implements TriggerStore {
   }
 
   async saveFlowTrigger(record: TriggerSubscription, owner: string, now: number): Promise<boolean> {
-    const value = await this.codec.encode(JSON.stringify(record));
+    const value = await this.vault.sealFor(record.ownerId, secretRecords.trigger(record.id), JSON.stringify(record));
     const [[row]] = await this.transaction([
       {
         sql: `update trigger_subscriptions set status = ?, reconcile_at = ?, maintenance_at = ?, value = ?

@@ -3,10 +3,12 @@ import type { StoredConnection, StoredSaasConnection } from "../../connection-st
 import type { ResolvedCredential } from "../../core/types.ts";
 import type { OAuthAuthorizationState } from "../../oauth/oauth-flow-service.ts";
 import type { OwnerId } from "../../owner.ts";
-import type { ISecretCodec } from "../secrets/secret-codec-core.ts";
+import type { SecretRecord } from "../secrets/secret-records.ts";
+import type { SecretVault } from "../secrets/secret-vault.ts";
 import type { RuntimeRow } from "./runtime-sql.ts";
 
 import { createHash, timingSafeEqual } from "node:crypto";
+import { secretRecords } from "../secrets/secret-records.ts";
 import { initializeRetirement, lockRetirement, retirementMatches } from "./connection-retirement.ts";
 import { queueSaasConnections, queueSaasRequests } from "./saas-project-store.ts";
 
@@ -92,16 +94,20 @@ export type IConnectionRequestStore = Pick<ConnectionRequestStore, keyof Connect
 /** Shared SQL lifecycle for SQLite, PostgreSQL and D1. Secrets use the runtime's codec. */
 export class ConnectionRequestStore {
   private readonly transaction: RequestTransaction;
-  private readonly secretCodec: ISecretCodec;
+  private readonly vault: SecretVault;
 
-  constructor(transaction: RequestTransaction, secretCodec: ISecretCodec) {
+  constructor(transaction: RequestTransaction, vault: SecretVault) {
     this.transaction = transaction;
-    this.secretCodec = secretCodec;
+    this.vault = vault;
   }
 
   async create(pending: PendingConnectionRequest): Promise<void> {
     const now = Date.parse(pending.createdAt);
-    const value = await this.secretCodec.encode(JSON.stringify(pending));
+    const value = await this.vault.sealFor(
+      pending.owner,
+      secretRecords.requestValue(pending.connectionRequestId),
+      JSON.stringify(pending),
+    );
     const fence = retirementMatches(
       pending.owner,
       pending.service,
@@ -164,10 +170,16 @@ export class ConnectionRequestStore {
     const claimable = "kind = 'local' and state = ? and phase = 'pending' and expires_at > ?";
     const values = [state, new Date().toISOString()];
     const [[found]] = await this.transaction([
-      { sql: `select value from connection_requests where ${claimable}`, values },
+      { sql: `select id, owner, value from connection_requests where ${claimable}`, values },
     ]);
     if (!found) return undefined;
-    const pending = JSON.parse(await this.secretCodec.decode(found.value as string)) as PendingConnectionRequest;
+    const pending = JSON.parse(
+      await this.vault.openFor(
+        found.owner as OwnerId,
+        secretRecords.requestValue(found.id as string),
+        found.value as string,
+      ),
+    ) as PendingConnectionRequest;
     if (!matchesBrowserBinding(pending, browserSecret)) return undefined;
     const [[claimed]] = await this.transaction([
       {
@@ -195,7 +207,11 @@ export class ConnectionRequestStore {
   ): Promise<string | undefined> {
     const id = pending.target?.id ?? crypto.randomUUID();
     const revision = crypto.randomUUID();
-    const value = await this.secretCodec.encode(JSON.stringify(credential));
+    const value = await this.vault.sealFor(
+      pending.owner,
+      secretRecords.connection(pending.service, pending.connectionName),
+      JSON.stringify(credential),
+    );
     const accountId =
       credential.authType !== "no_auth" && credential.metadata.providerAccountVerified === true
         ? credential.profile.accountId
@@ -296,10 +312,13 @@ export class ConnectionRequestStore {
   }
 
   async createSaas(pending: PendingSaasRequest): Promise<SaasRequestLease> {
-    if (!this.secretCodec.encrypted) throw new Error("SaaS requests require encrypted storage.");
-    const value = await this.secretCodec.encode(JSON.stringify(pending));
+    if (!this.vault.encrypted) throw new Error("SaaS requests require encrypted storage.");
+    const id = pending.connectionRequestId;
+    const value = await this.vault.sealFor(pending.owner, secretRecords.requestValue(id), JSON.stringify(pending));
     const leaseId = crypto.randomUUID();
-    const returnUri = pending.returnUri ? await this.secretCodec.encode(pending.returnUri) : null;
+    const returnUri = pending.returnUri
+      ? await this.vault.sealFor(pending.owner, secretRecords.requestReturnUri(id), pending.returnUri)
+      : null;
     const now = Date.now();
     await this.transaction([
       ...this.retireRequests(pending.owner, pending.service, now),
@@ -341,15 +360,17 @@ export class ConnectionRequestStore {
       },
     ]);
     if (!row) return undefined;
+    const open = async (record: SecretRecord, stored: unknown) =>
+      JSON.parse(await this.vault.openFor(owner, record, stored as string));
     return {
-      pending: JSON.parse(await this.secretCodec.decode(row.value as string)) as PendingSaasRequest,
+      pending: (await open(secretRecords.requestValue(id), row.value)) as PendingSaasRequest,
       leaseId,
       pollAttempts: Number(row.poll_attempts),
       phase: row.saas_phase as SaasRequestLease["phase"],
       remoteRequestId: row.remote_request_id as string | null,
       candidate: row.candidate_value
         ? ({
-            ...JSON.parse(await this.secretCodec.decode(row.candidate_value as string)),
+            ...(await open(secretRecords.requestCandidate(id), row.candidate_value)),
             connectedAccountId: row.remote_account_id,
           } as SaasCandidate)
         : undefined,
@@ -369,7 +390,9 @@ export class ConnectionRequestStore {
   }
 
   async saveSaasCandidate(lease: SaasRequestLease, candidate: SaasCandidate): Promise<boolean> {
-    const value = await this.secretCodec.encode(
+    const value = await this.vault.sealFor(
+      lease.pending.owner,
+      secretRecords.requestCandidate(lease.pending.connectionRequestId),
       JSON.stringify({ profile: candidate.profile, status: candidate.status, comment: candidate.comment }),
     );
     const now = Date.now();
@@ -424,7 +447,9 @@ export class ConnectionRequestStore {
         values: [id, owner, new Date(Date.now() - 86_400_000).toISOString()],
       },
     ]);
-    return row?.return_uri ? this.secretCodec.decode(row.return_uri as string) : undefined;
+    return row?.return_uri
+      ? this.vault.openFor(owner, secretRecords.requestReturnUri(id), row.return_uri as string)
+      : undefined;
   }
 
   async cancelSaas(id: string, owner: OwnerId): Promise<void> {
@@ -465,6 +490,21 @@ export class ConnectionRequestStore {
     const targetValues = pending.target
       ? [id, pending.target.revision]
       : [pending.owner, pending.service, pending.connectionName];
+    // A stored value is bound to its record, so the candidate is sealed again for the connection it becomes.
+    const [[candidate]] = await this.transaction([
+      { sql: `select candidate_value from connection_requests where ${active}`, values: activeValues },
+    ]);
+    if (!candidate) return "lease_lost";
+    const display = await this.vault.openFor(
+      pending.owner,
+      secretRecords.requestCandidate(pending.connectionRequestId),
+      candidate.candidate_value as string,
+    );
+    const value = await this.vault.sealFor(
+      pending.owner,
+      secretRecords.connection(pending.service, pending.connectionName),
+      display,
+    );
     const results = await this.transaction([
       { sql: "update connections set revision = revision where id = ?", values: [id] },
       queueSaasConnections(
@@ -474,12 +514,20 @@ export class ConnectionRequestStore {
       {
         sql: `insert into connections
           (owner, id, revision, service, connection_name, value, updated_at, source, managed_project_id, provider_config_id, external_user_id, remote_account_id, local_request_id)
-          select owner, ?, ?, service, ?, candidate_value, ?, 'saas', managed_project_id, provider_config_id, external_user_id, remote_account_id, id
+          select owner, ?, ?, service, ?, ?, ?, 'saas', managed_project_id, provider_config_id, external_user_id, remote_account_id, id
           from connection_requests where ${active} and ${target}
           on conflict (id) do update set revision = excluded.revision, value = excluded.value, updated_at = excluded.updated_at,
             source = excluded.source, managed_project_id = excluded.managed_project_id, provider_config_id = excluded.provider_config_id,
             external_user_id = excluded.external_user_id, remote_account_id = excluded.remote_account_id, local_request_id = excluded.local_request_id returning id`,
-        values: [id, revision, pending.connectionName, new Date(now).toISOString(), ...activeValues, ...targetValues],
+        values: [
+          id,
+          revision,
+          pending.connectionName,
+          value,
+          new Date(now).toISOString(),
+          ...activeValues,
+          ...targetValues,
+        ],
       },
       {
         sql: `update connection_requests set phase = 'completed', status = 'connected', app_id = ?, value = null,

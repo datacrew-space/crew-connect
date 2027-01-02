@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { migratedOwnerId, parseOwnerId } from "../../owner.ts";
-import { AesGcmSecretCodec } from "../secrets/secret-codec.ts";
+import { AesGcmSecretCodec, PlainTextSecretCodec } from "../secrets/secret-codec.ts";
 import { defaultMigrationSource } from "./migration-source.ts";
 import { hashRuntimeToken, RuntimeTokenService } from "./runtime-token-service.ts";
 import { SqliteRuntimeDatabase } from "./sqlite/runtime-store.ts";
@@ -59,6 +59,8 @@ function oldRows(secret: string, run: string, signIn = secret, subscription = se
 
 describe("moving stored records to an owner", () => {
   const codec = new AesGcmSecretCodec("first-passphrase");
+  // The earlier encrypted format is refused, so rows that stay readable are ones written without a key.
+  const noKey = new PlainTextSecretCodec();
   let directory: string;
   let filename: string;
 
@@ -66,7 +68,7 @@ describe("moving stored records to an owner", () => {
     directory = await mkdtemp(join(tmpdir(), "owner-migration-"));
     filename = join(directory, "runtime.sqlite");
     const before = new SqliteRuntimeDatabase(filename, {
-      secretCodec: codec,
+      secretCodec: noKey,
       migrations: {
         readMigrations: (dialect) =>
           defaultMigrationSource.readMigrations(dialect).filter((entry) => entry.name < ownerMigration),
@@ -76,7 +78,7 @@ describe("moving stored records to an owner", () => {
     const raw = new DatabaseSync(filename);
     raw.exec(
       oldRows(
-        await codec.encode(JSON.stringify(credential)),
+        JSON.stringify(credential),
         JSON.stringify({
           id: "run-1",
           service: "example",
@@ -87,8 +89,8 @@ describe("moving stored records to an owner", () => {
           durationMs: 0,
           ok: true,
         }),
-        await codec.encode(JSON.stringify(oldSignIn)),
-        await codec.encode(JSON.stringify(oldSubscription)),
+        JSON.stringify(oldSignIn),
+        JSON.stringify(oldSubscription),
       ),
     );
     raw.close();
@@ -99,35 +101,43 @@ describe("moving stored records to an owner", () => {
   });
 
   it("gives every existing row to the reserved owner and keeps its credentials readable", async () => {
-    const database = new SqliteRuntimeDatabase(filename, { secretCodec: codec });
+    const database = new SqliteRuntimeDatabase(filename, { secretCodec: noKey });
     try {
-      await expect(database.connectionStore.get(migratedOwnerId, "example", "work")).resolves.toMatchObject({
+      await database.rotateSecretCodec(codec);
+    } finally {
+      database.close();
+    }
+    const encrypted = new SqliteRuntimeDatabase(filename, { secretCodec: codec });
+    try {
+      await expect(encrypted.connectionStore.get(migratedOwnerId, "example", "work")).resolves.toMatchObject({
         id: "connection-1",
         owner: migratedOwnerId,
         credential: { apiKey: "old-key" },
       });
-      await expect(database.connectionStore.get(otherOwner, "example", "work")).resolves.toBeUndefined();
-      await expect(database.connectionStore.getRetirementGeneration(migratedOwnerId, "example", "work")).resolves.toBe(
+      await expect(encrypted.connectionStore.get(otherOwner, "example", "work")).resolves.toBeUndefined();
+      await expect(encrypted.connectionStore.getRetirementGeneration(migratedOwnerId, "example", "work")).resolves.toBe(
         "generation-1",
       );
-      await expect(new RuntimeTokenService(database.runtimeTokenStore).resolveToken(tokenText)).resolves.toMatchObject({
-        owner: migratedOwnerId,
-      });
-      await expect(database.runLogStore.get(migratedOwnerId, "run-1")).resolves.toMatchObject({
+      await expect(new RuntimeTokenService(encrypted.runtimeTokenStore).resolveToken(tokenText)).resolves.toMatchObject(
+        {
+          owner: migratedOwnerId,
+        },
+      );
+      await expect(encrypted.runLogStore.get(migratedOwnerId, "run-1")).resolves.toMatchObject({
         id: "run-1",
         owner: migratedOwnerId,
       });
-      await expect(database.runLogStore.get(otherOwner, "run-1")).resolves.toBeUndefined();
-      await expect(database.triggerStore.getFlowTrigger("subscription-1")).resolves.toEqual({
+      await expect(encrypted.runLogStore.get(otherOwner, "run-1")).resolves.toBeUndefined();
+      await expect(encrypted.triggerStore.getFlowTrigger("subscription-1")).resolves.toEqual({
         ...oldSubscription,
         ownerId: migratedOwnerId,
       });
-      await expect(database.oauthStateStore.take("state-1")).resolves.toEqual({
+      await expect(encrypted.oauthStateStore.take("state-1")).resolves.toEqual({
         ...oldSignIn,
         owner: migratedOwnerId,
       });
     } finally {
-      database.close();
+      encrypted.close();
     }
 
     const raw = new DatabaseSync(filename);
@@ -144,6 +154,9 @@ describe("moving stored records to an owner", () => {
 
   it("rotates the key for same-named connections of two owners without crossing them", async () => {
     const next = new AesGcmSecretCodec("second-passphrase");
+    const before = new SqliteRuntimeDatabase(filename, { secretCodec: noKey });
+    await before.rotateSecretCodec(codec);
+    before.close();
     const database = new SqliteRuntimeDatabase(filename, { secretCodec: codec });
     await database.connectionStore.set(otherOwner, "example", "work", {
       ...credential,
@@ -163,6 +176,20 @@ describe("moving stored records to an owner", () => {
       });
     } finally {
       rotated.close();
+    }
+  });
+
+  it("refuses a value an earlier version encrypted", async () => {
+    const raw = new DatabaseSync(filename);
+    raw.exec("update connections set value = 'enc:v1:aXY.dGFn.Ym9keQ'");
+    raw.close();
+    const database = new SqliteRuntimeDatabase(filename, { secretCodec: codec });
+    try {
+      await expect(database.connectionStore.get(migratedOwnerId, "example", "work")).rejects.toThrow(
+        "not in the current encrypted format",
+      );
+    } finally {
+      database.close();
     }
   });
 

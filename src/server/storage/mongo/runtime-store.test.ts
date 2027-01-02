@@ -1,5 +1,6 @@
 // Added for crew-connect. See NOTICE.md.
-import type { Collection } from "mongodb";
+import type { RawRecords } from "../owner-keys.cases.ts";
+import type { Collection, Document } from "mongodb";
 
 import { MongoClient } from "mongodb";
 import { MongoMemoryServer } from "mongodb-memory-server-core";
@@ -8,6 +9,7 @@ import { migratedOwnerId as owner, parseOwnerId } from "../../../owner.ts";
 import { AesGcmSecretCodec } from "../../secrets/secret-codec.ts";
 import { connectionRequestStoreTests } from "../connection-request-store.cases.ts";
 import { createNodeRuntimeDatabase } from "../node-runtime-database.ts";
+import { ownerKeyTests } from "../owner-keys.cases.ts";
 import { ownerSeparationTests } from "../owner-separation.cases.ts";
 import { privateLinkResetTests, privateLinkStoreTests } from "../private-link-store.cases.ts";
 import { runtimeDatabaseTests } from "../runtime-database.cases.ts";
@@ -37,6 +39,7 @@ describe("MongoRuntimeDatabase", { timeout: 30_000 }, () => {
   privateLinkStoreTests(() => database);
   privateLinkResetTests(() => database);
   runtimeDatabaseTests((options) => MongoRuntimeDatabase.open(url, options));
+  ownerKeyTests((options) => MongoRuntimeDatabase.open(url, options), mongoRawRecords(url), { disabledGroups: true });
 
   it("is selected by a MongoDB URL", async () => {
     const selected = await createNodeRuntimeDatabase({ backend: "mongodb", connectionString: url });
@@ -89,7 +92,9 @@ describe("MongoRuntimeDatabase", { timeout: 30_000 }, () => {
 
     for (const secret of secrets) expect(raw).not.toContain(secret);
     // Every document that holds a secret is there to be checked.
-    expect(raw.match(/enc:v1:/g)).toHaveLength(5);
+    expect(raw.match(/enc:owner:v1:/g)).toHaveLength(4);
+    // The client settings and the owner's wrapped key are under the service key.
+    expect(raw.match(/enc:v2:/g)).toHaveLength(2);
   });
 
   it("keeps the old key on every secret when rotation fails midway", async () => {
@@ -109,9 +114,16 @@ describe("MongoRuntimeDatabase", { timeout: 30_000 }, () => {
       state: "state",
     };
     await database.oauthStateStore.set(state);
+    await database.oauthClientConfigStore.set({
+      service: "example",
+      clientId: "id",
+      clientSecret: "secret",
+      extra: {},
+      secretExtra: {},
+    });
     const before = await dump(url);
-    // Connections are rewritten before states, so this fails the rotation after it has changed one secret.
-    await rejectWrites(url, "oauth_states", { state: "never" });
+    // Owner keys are rewrapped before client settings, so this fails the rotation after it has changed one secret.
+    await rejectWrites(url, "oauth_client_configs", { service: "never" });
 
     await expect(database.rotateSecretCodec(new AesGcmSecretCodec("next-key"))).rejects.toThrow("validation");
 
@@ -209,6 +221,43 @@ describe("MongoRuntimeDatabase", { timeout: 30_000 }, () => {
     await expect(database.runtimeTokenStore.findByHash(operator)).rejects.toThrow("must be a string");
   });
 });
+
+/** `RawRecords` for MongoDB, where the column that identifies a row is often its `_id`. */
+function mongoRawRecords(url: string): RawRecords {
+  const idColumns: Record<string, string> = {
+    owner_keys: "owner",
+    oauth_client_configs: "service",
+    oauth_states: "state",
+    connection_requests: "id",
+  };
+  const use = async <T>(table: string, work: (rows: Collection<Document>) => Promise<T>): Promise<T> => {
+    const client = new MongoClient(url);
+    try {
+      return await work(client.db().collection(table));
+    } finally {
+      await client.close();
+    }
+  };
+  const filter = (table: string, where: Record<string, string>): Document =>
+    Object.fromEntries(
+      Object.entries(where).map(([column, value]) => [idColumns[table] === column ? "_id" : column, value]),
+    );
+  return {
+    read: (table, column, where) =>
+      use(table, async (rows) => {
+        const row = await rows.findOne(filter(table, where));
+        return (row?.[column] ?? undefined) as string | undefined;
+      }),
+    write: (table, column, where, value) =>
+      use(table, async (rows) => {
+        await rows.updateOne(filter(table, where), { $set: { [column]: value } });
+      }),
+    remove: (table, where) =>
+      use(table, async (rows) => {
+        await rows.deleteMany(filter(table, where));
+      }),
+  };
+}
 
 describe("MongoDB connection URL", () => {
   it("refuses a URL that names no database", async () => {

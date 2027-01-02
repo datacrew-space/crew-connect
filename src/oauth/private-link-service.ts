@@ -10,6 +10,7 @@ import type { OAuthFlowService, PreparedLinkAuthorization } from "./oauth-flow-s
 import type { SlackClient, SlackPerson } from "./slack-sign-in.ts";
 
 import { normalizeConnectionName } from "../connection-service.ts";
+import { secretContext, secretRecords } from "../server/secrets/secret-records.ts";
 import { browserBindingHash } from "../server/storage/connection-request-store.ts";
 import { isSlackId } from "../server/storage/slack-person-store.ts";
 import { maxPrivateLinkLength, signPrivateLink, slackProofLabel, verifyPrivateLink } from "./private-link-token.ts";
@@ -161,7 +162,10 @@ export class PrivateLinkService {
     const id = crypto.randomUUID();
     const expiry = Math.floor((Date.now() + linkLifetimeMs) / 1000);
     const contents: PrivateLinkPayload = { ...checked, ownerId };
-    const payload = await this.options.secretCodec.encode(JSON.stringify(contents));
+    const payload = await this.options.secretCodec.encode(
+      JSON.stringify(contents),
+      secretContext(secretRecords.privateLink(id)),
+    );
     const token = await signPrivateLink(settings.encryptionKey, [
       linkKind,
       linkVersion,
@@ -209,7 +213,7 @@ export class PrivateLinkService {
     await this.options.slackSignIns.save(
       state,
       browserBindingHash(browser.secret),
-      await this.options.secretCodec.encode(JSON.stringify(pending)),
+      await this.options.secretCodec.encode(JSON.stringify(pending), secretContext(secretRecords.slackSignIn(state))),
       new Date(Math.min(Date.now() + slackSignInLifetimeMs, Date.parse(link.expiresAt))).toISOString(),
     );
     return slackAuthorizationUrl(settings.slack.clientId, slackRedirectUri(settings), state, pending.nonce);
@@ -239,7 +243,8 @@ export class PrivateLinkService {
     const saved = await this.options.slackSignIns.take(state, browserBindingHash(browserSecret));
     if (saved === undefined) throw invalidLink();
     if (!code) throw slackFailed();
-    const pending = JSON.parse(await this.options.secretCodec.decode(saved)) as PendingSlackSignIn;
+    const context = secretContext(secretRecords.slackSignIn(state));
+    const pending = JSON.parse(await this.options.secretCodec.decode(saved, context)) as PendingSlackSignIn;
     const { link } = await this.openUnused(settings, pending.linkToken);
     const { subject } = link;
     const person = await this.identify(settings, code, pending.nonce, input.signal);
@@ -390,7 +395,10 @@ export class PrivateLinkService {
     if (Date.now() >= expiresAt) throw invalidLink();
     // The signature proves this server wrote the payload.
     const subject = JSON.parse(
-      await this.options.secretCodec.decode(Buffer.from(payload, "base64url").toString("utf8")),
+      await this.options.secretCodec.decode(
+        Buffer.from(payload, "base64url").toString("utf8"),
+        secretContext(secretRecords.privateLink(id)),
+      ),
     ) as PrivateLinkPayload;
     return { id, expiresAt: new Date(expiresAt).toISOString(), subject };
   }

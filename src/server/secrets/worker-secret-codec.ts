@@ -1,8 +1,9 @@
+// Modified from upstream OOMOL Connect for crew-connect. See NOTICE.md.
 import type { ISecretCodec } from "./secret-codec-core.ts";
 
-import { PlainTextSecretCodec } from "./secret-codec-core.ts";
+import { assertStoredFormat, PlainTextSecretCodec, unopenable } from "./secret-codec-core.ts";
 
-const encryptedPrefix = "enc:worker:v1:";
+const encryptedPrefix = "enc:worker:v2:";
 const keySalt = "oomol-connect-worker-secret-store-v1";
 
 export async function createWorkerSecretCodec(encryptionKey: string | undefined): Promise<ISecretCodec> {
@@ -39,32 +40,35 @@ export class WorkerAesGcmSecretCodec implements ISecretCodec {
     return new WorkerAesGcmSecretCodec(key);
   }
 
-  async encode(plaintext: string): Promise<string> {
+  async encode(plaintext: string, context: string): Promise<string> {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const encrypted = await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv: toArrayBuffer(iv) },
+      { name: "AES-GCM", iv: toArrayBuffer(iv), additionalData: utf8(context) },
       this.key,
       utf8(plaintext),
     );
     return `${encryptedPrefix}${base64Url(iv)}.${base64Url(encrypted)}`;
   }
 
-  async decode(stored: string): Promise<string> {
-    if (!stored.startsWith(encryptedPrefix)) {
-      return stored;
-    }
+  async decode(stored: string, context: string): Promise<string> {
+    assertStoredFormat(stored, encryptedPrefix);
 
     const [ivText, encryptedText] = stored.slice(encryptedPrefix.length).split(".");
     if (!ivText || !encryptedText) {
       throw new Error("Encrypted Worker secret payload is malformed.");
     }
 
-    const decrypted = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: fromBase64Url(ivText) },
-      this.key,
-      fromBase64Url(encryptedText),
-    );
-    return new TextDecoder().decode(decrypted);
+    try {
+      const decrypted = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: fromBase64Url(ivText), additionalData: utf8(context) },
+        this.key,
+        fromBase64Url(encryptedText),
+      );
+      return new TextDecoder().decode(decrypted);
+    } catch (error) {
+      if (!(error instanceof DOMException)) throw error;
+      throw unopenable(error);
+    }
   }
 }
 

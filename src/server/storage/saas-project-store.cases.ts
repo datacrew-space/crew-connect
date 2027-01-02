@@ -402,10 +402,11 @@ export function saasMaintenanceTests(
     await expect(
       database.rotateSecretCodec({
         encrypted: true,
-        decode: (value) => codec.decode(value),
-        encode: async (value) => {
-          if (++writes === 3) throw new Error("rotation failed");
-          return codec.encode(value);
+        decode: (value, context) => codec.decode(value, context),
+        encode: async (value, context) => {
+          // The owner's key is written first, then the project's API key fails.
+          if (++writes === 2) throw new Error("rotation failed");
+          return codec.encode(value, context);
         },
       }),
     ).rejects.toThrow("rotation failed");
